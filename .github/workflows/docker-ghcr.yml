@@ -14,6 +14,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image_ref: ${{ steps.image.outputs.ref }}
 
     steps:
       - name: Check out repository
@@ -47,3 +49,62 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Export immutable SHA image reference
+        id: image
+        run: |
+          REPO_LOWER=$(printf '%s' "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          IMAGE_REF="${{ env.REGISTRY }}/${REPO_LOWER}:${{ github.sha }}"
+          echo "ref=${IMAGE_REF}" >> "$GITHUB_OUTPUT"
+          echo "Published immutable image: ${IMAGE_REF}"
+
+  deploy-azure:
+    name: Deploy to Azure Container Apps
+    needs: build-and-push
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check Azure deployment credentials
+        id: check
+        env:
+          AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}
+        run: |
+          if [ -n "$AZURE_CREDENTIALS" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping Azure Container Apps deploy: configure the AZURE_CREDENTIALS repository secret to enable permanent auto-deploy."
+          fi
+
+      - name: Log in to Azure
+        if: steps.check.outputs.enabled == 'true'
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Deploy immutable image to Azure Container Apps
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          IMAGE_REF: ${{ needs.build-and-push.outputs.image_ref }}
+          AZURE_CONTAINER_APP_NAME: ${{ vars.AZURE_CONTAINER_APP_NAME }}
+          AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          APP_NAME="${AZURE_CONTAINER_APP_NAME:-cv}"
+          RG_NAME="${AZURE_RESOURCE_GROUP:-cv}"
+
+          if [ -n "$AZURE_SUBSCRIPTION_ID" ]; then
+            az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+          fi
+
+          az config set extension.use_dynamic_install=yes_without_prompt --only-show-errors
+          az extension add --name containerapp --upgrade --only-show-errors
+
+          echo "Updating Azure Container App '${APP_NAME}' in resource group '${RG_NAME}' with image '${IMAGE_REF}'"
+          az containerapp update \
+            --name "$APP_NAME" \
+            --resource-group "$RG_NAME" \
+            --image "$IMAGE_REF"
