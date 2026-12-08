@@ -1,12 +1,16 @@
-"""Graceful WeasyPrint PDF export and real A4 page counting.
+"""Graceful WeasyPrint PDF export and real A4 page counting with bounded concurrency.
 
-On Linux/Docker with GTK/Pango installed, renders real A4 PDF bytes and measures exact
-rendered pages. On bare Windows without GTK libraries, degrades gracefully without crashing.
+On Linux/Docker with GTK/Pango installed, renders real A4 PDF bytes under an
+`asyncio.Semaphore(2)` guard so concurrent requests cannot OOM a 0.5 GiB container.
+On bare Windows without GTK libraries, degrades gracefully without crashing.
 """
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
+
+PDF_RENDER_SEMAPHORE = asyncio.Semaphore(2)
 
 
 @dataclass(frozen=True)
@@ -34,6 +38,12 @@ def render_pdf_bytes(html: str) -> bytes | None:
         return doc.write_pdf()
     except (ImportError, OSError):
         return None
+
+
+async def render_pdf_bytes_async(html: str) -> bytes | None:
+    """Bounded-concurrency async wrapper around WeasyPrint for 0.5 GiB containers."""
+    async with PDF_RENDER_SEMAPHORE:
+        return await asyncio.to_thread(render_pdf_bytes, html)
 
 
 def measure_weasyprint_pages(html: str) -> PdfMeasurement:

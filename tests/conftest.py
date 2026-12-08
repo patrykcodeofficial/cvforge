@@ -8,10 +8,23 @@ from pathlib import Path
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from app.api.rate_limit import get_rate_limiter
+from app.config import get_settings
 from app.db.seed import seed_offers_if_empty
 from app.db.session import DatabaseManager, set_db_manager
 from app.main import create_app
 from app.services.embeddings import LocalHashEmbeddingProvider
+
+
+@pytest.fixture(autouse=True)
+def _reset_test_settings(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None] | None:
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    monkeypatch.delenv("SYNC_TOKEN", raising=False)
+    get_settings.cache_clear()
+    get_rate_limiter().clear()
+    yield
+    get_settings.cache_clear()
+    get_rate_limiter().clear()
 
 
 @pytest.fixture

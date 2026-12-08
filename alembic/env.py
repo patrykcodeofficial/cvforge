@@ -1,4 +1,4 @@
-"""Alembic async environment supporting both PostgreSQL (+ pgvector) and SQLite."""
+"""Alembic async environment supporting Neon/PostgreSQL (+ pgvector) and SQLite."""
 
 from __future__ import annotations
 
@@ -7,12 +7,12 @@ from logging.config import fileConfig
 
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
-from sqlalchemy.ext.asyncio import async_engine_from_config
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 from app.config import get_settings
 from app.db.models import Base
-from app.db.session import _ensure_sqlite_dir
+from app.db.session import _ensure_sqlite_dir, normalize_database_url
 
 config = context.config
 
@@ -23,7 +23,7 @@ target_metadata = Base.metadata
 
 
 def get_url() -> str:
-    """Resolve DATABASE_URL from app settings (honoring env vars / .env)."""
+    """Resolve DATABASE_URL from Alembic config or app settings."""
     override = config.get_main_option("sqlalchemy.url")
     if override:
         return override
@@ -31,9 +31,9 @@ def get_url() -> str:
 
 
 def run_migrations_offline() -> None:
-    url = get_url()
+    normalized_url, _ = normalize_database_url(get_url())
     context.configure(
-        url=url,
+        url=normalized_url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -49,15 +49,13 @@ def do_run_migrations(connection: Connection) -> None:
 
 
 async def run_async_migrations() -> None:
-    url = get_url()
-    _ensure_sqlite_dir(url)
-    cfg = config.get_section(config.config_ini_section, {})
-    cfg["sqlalchemy.url"] = url
+    normalized_url, connect_args = normalize_database_url(get_url())
+    _ensure_sqlite_dir(normalized_url)
 
-    connectable = async_engine_from_config(
-        cfg,
-        prefix="sqlalchemy.",
+    connectable = create_async_engine(
+        normalized_url,
         poolclass=pool.NullPool,
+        connect_args=connect_args,
     )
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)

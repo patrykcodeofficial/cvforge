@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import time
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.rate_limit import rate_limit_dependency
 from app.config import Settings, get_settings
 from app.db.models import CandidateProfileModel, CvRunModel, JobOfferModel
 from app.db.seed import get_demo_profile
@@ -25,9 +27,10 @@ from app.schemas.profile import CandidateProfile
 from app.services.embeddings import get_embedding_provider
 from app.services.llm import get_llm_provider
 from app.services.matching import match_job_offers
-from app.services.pdf_export import is_weasyprint_available, render_pdf_bytes
+from app.services.pdf_export import is_weasyprint_available, render_pdf_bytes_async
 from app.services.pdf_parser import parse_cv_text, parse_pdf_bytes
 from app.services.skills import slugify
+from app.services.sync import SyncResult, sync_eldorado_offers
 
 router = APIRouter()
 
@@ -176,7 +179,11 @@ async def get_demo_candidate_profile() -> CandidateProfile:
     return get_demo_profile()
 
 
-@router.post("/api/profile/parse-pdf", response_model=CandidateProfile)
+@router.post(
+    "/api/profile/parse-pdf",
+    response_model=CandidateProfile,
+    dependencies=[Depends(rate_limit_dependency)],
+)
 async def parse_uploaded_pdf(file: UploadFile = File(...)) -> CandidateProfile:
     """Extract candidate skills, experience, and contact info from an uploaded PDF via pypdf."""
     filename = file.filename or "uploaded.pdf"
@@ -206,7 +213,40 @@ async def match_offers(
     return await match_job_offers(session=session, request=req, embedder=embedder)
 
 
-@router.post("/api/cv/generate", response_model=CvGenerateResponse)
+@router.post("/api/sync/run", response_model=SyncResult)
+async def run_offer_sync(
+    max_pages: int = Query(default=35, ge=1, le=100),
+    x_sync_token: str | None = Header(default=None, alias="X-Sync-Token"),
+    session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> SyncResult:
+    """Sync newest IT job offers from czyjesteldorado.pl (protected by X-Sync-Token)."""
+    expected_token = (settings.sync_token or "").strip()
+    if not expected_token:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Offer sync is disabled: SYNC_TOKEN is not configured.",
+        )
+    if not hmac.compare_digest(x_sync_token or "", expected_token):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid X-Sync-Token header.",
+        )
+
+    return await sync_eldorado_offers(
+        session=session,
+        embedder=get_embedding_provider(settings),
+        sitemap_url=settings.sync_sitemap_url,
+        max_pages=max_pages,
+        delay_seconds=settings.sync_delay_seconds,
+    )
+
+
+@router.post(
+    "/api/cv/generate",
+    response_model=CvGenerateResponse,
+    dependencies=[Depends(rate_limit_dependency)],
+)
 async def generate_cv_sync(
     req: CvGenerateRequest,
     session: AsyncSession = Depends(get_db_session),
@@ -247,7 +287,10 @@ def _format_sse(event: str, payload: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
-@router.post("/api/cv/generate/stream")
+@router.post(
+    "/api/cv/generate/stream",
+    dependencies=[Depends(rate_limit_dependency)],
+)
 async def generate_cv_stream(
     req: CvGenerateRequest,
     session: AsyncSession = Depends(get_db_session),
@@ -342,7 +385,7 @@ async def get_cv_pdf(
     if run_row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="CV run not found.")
 
-    pdf_bytes = render_pdf_bytes(run_row.rendered_html)
+    pdf_bytes = await render_pdf_bytes_async(run_row.rendered_html)
     if pdf_bytes is None:
         return JSONResponse(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,

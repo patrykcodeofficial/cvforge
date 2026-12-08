@@ -33,9 +33,17 @@ class Settings(BaseSettings):
     embedding_dim: int = 64
     max_cv_attempts: int = 3
 
+    # Scheduled offer sync (czyjesteldorado.pl)
+    sync_token: str | None = None
+    sync_sitemap_url: str = "https://czyjesteldorado.pl/sitemap.xml"
+    sync_delay_seconds: float = 0.25
+
+    # Public deployment hardening (set 0 to disable in tests)
+    rate_limit_per_minute: int = 10
+
     @property
     def is_postgres(self) -> bool:
-        return self.database_url.startswith("postgresql")
+        return self.database_url.startswith(("postgresql", "postgres://"))
 
     @property
     def effective_llm_provider(self) -> Literal["local", "gemini"]:

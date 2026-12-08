@@ -1,0 +1,27 @@
+name: Sync Job Offers
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger cvforge offer sync
+        env:
+          CVFORGE_URL: ${{ secrets.CVFORGE_URL }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          if [ -z "$CVFORGE_URL" ] || [ -z "$SYNC_TOKEN" ]; then
+            echo "Skipping sync: set CVFORGE_URL and SYNC_TOKEN repository secrets to enable scheduled offer sync."
+            exit 0
+          fi
+
+          BASE_URL="${CVFORGE_URL%/}"
+          echo "Triggering offer sync at ${BASE_URL}/api/sync/run?max_pages=35"
+          curl -fsS --max-time 180 \
+            -X POST "${BASE_URL}/api/sync/run?max_pages=35" \
+            -H "X-Sync-Token: ${SYNC_TOKEN}"
+          echo ""

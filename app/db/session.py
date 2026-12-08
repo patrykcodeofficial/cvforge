@@ -1,9 +1,11 @@
-"""Async SQLAlchemy engine & session management (PostgreSQL + SQLite)."""
+"""Async SQLAlchemy engine & session management (Neon/PostgreSQL + SQLite)."""
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
@@ -15,6 +17,56 @@ from sqlalchemy.ext.asyncio import (
 
 from app.config import Settings, get_settings
 from app.db.models import Base
+
+_SSL_REQUIRE_MODES = frozenset({"require", "verify-ca", "verify-full", "prefer"})
+_ASYNCPG_UNSUPPORTED_PARAMS = frozenset({"sslmode", "channel_binding"})
+
+
+def normalize_database_url(database_url: str) -> tuple[str, dict[str, Any]]:
+    """Normalize PostgreSQL/Neon/Supabase URLs for asyncpg and return (url, connect_args).
+
+    - Rewrites `postgres://`, `postgresql://`, `postgresql+psycopg2://`, `postgresql+psycopg://`
+      into `postgresql+asyncpg://`.
+    - Translates `sslmode=require` (and verify-ca/verify-full/prefer) into `connect_args["ssl"] = "require"`.
+    - Strips `channel_binding` (sent by Neon.tech by default, rejected by asyncpg).
+    - Leaves SQLite URLs intact with `check_same_thread=False`.
+    """
+    raw = (database_url or "").strip()
+    if raw.startswith("sqlite"):
+        return raw, {"check_same_thread": False}
+
+    rewritten = raw
+    for prefix in (
+        "postgres://",
+        "postgresql://",
+        "postgresql+psycopg2://",
+        "postgresql+psycopg://",
+    ):
+        if rewritten.startswith(prefix):
+            rewritten = "postgresql+asyncpg://" + rewritten[len(prefix) :]
+            break
+
+    connect_args: dict[str, Any] = {}
+    if rewritten.startswith("postgresql+asyncpg://"):
+        parts = urlsplit(rewritten)
+        kept_params: list[tuple[str, str]] = []
+        for key, value in parse_qsl(parts.query, keep_blank_values=True):
+            lower_key = key.lower()
+            if lower_key == "sslmode":
+                lower_val = value.lower()
+                if lower_val in _SSL_REQUIRE_MODES:
+                    connect_args["ssl"] = "require"
+                elif lower_val == "disable":
+                    connect_args["ssl"] = False
+                continue
+            if lower_key in _ASYNCPG_UNSUPPORTED_PARAMS:
+                continue
+            kept_params.append((key, value))
+
+        new_query = urlencode(kept_params)
+        rewritten = urlunsplit((parts.scheme, parts.netloc, parts.path, new_query, parts.fragment))
+
+    return rewritten, connect_args
 
 
 def _ensure_sqlite_dir(database_url: str) -> None:
@@ -31,13 +83,11 @@ def _ensure_sqlite_dir(database_url: str) -> None:
 
 
 def build_engine(database_url: str) -> AsyncEngine:
-    """Construct an async SQLAlchemy engine for PostgreSQL or SQLite."""
-    _ensure_sqlite_dir(database_url)
-    connect_args: dict[str, object] = {}
-    if database_url.startswith("sqlite"):
-        connect_args["check_same_thread"] = False
+    """Construct an async SQLAlchemy engine for PostgreSQL (Neon/local) or SQLite."""
+    normalized_url, connect_args = normalize_database_url(database_url)
+    _ensure_sqlite_dir(normalized_url)
     return create_async_engine(
-        database_url,
+        normalized_url,
         echo=False,
         pool_pre_ping=True,
         connect_args=connect_args,

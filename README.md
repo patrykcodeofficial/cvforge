@@ -84,6 +84,19 @@ uvicorn app.main:app --reload --port 8000
 
 Open [http://localhost:8000](http://localhost:8000). On bare Windows without GTK/Pango system libraries, `GET /api/cv/{run_id}/pdf` returns HTTP `501` and the UI automatically falls back to exact `@page { size: A4; margin: 15mm; }` print-to-PDF.
 
+### Option 3: Free-Tier Cloud Deploy (Azure Container Apps + Neon `pgvector` + GHCR)
+
+`cvforge` is hardened for a **0 zł** cloud setup on **Azure Container Apps (`0.25 vCPU / 0.5 GiB`, scale to zero)** + **Neon PostgreSQL (free tier with `pgvector`)** + **GitHub Container Registry (`ghcr.io`)**:
+
+1. **Container image (automatic)**: Pushing to `main` runs `.github/workflows/docker-ghcr.yml`, building and publishing `ghcr.io/<owner>/<repo>:latest` (with WeasyPrint + GTK/Pango, `--workers 1 --limit-concurrency 16`, and `asyncio.Semaphore(2)` around PDF rendering).
+2. **Neon PostgreSQL**: Create a free Neon database and paste its raw connection string (`postgresql://...?sslmode=require&channel_binding=require`) directly into `DATABASE_URL` — `cvforge` and Alembic automatically rewrite it to `postgresql+asyncpg://` with `ssl="require"` and enable `CREATE EXTENSION IF NOT EXISTS vector`.
+3. **Azure Container Apps env vars**:
+   - `DATABASE_URL` = your Neon connection string
+   - `SYNC_TOKEN` = random secret string (enables `POST /api/sync/run`)
+   - `RATE_LIMIT_PER_MINUTE` = `10` (per-IP sliding window on CV generation & PDF upload)
+   - Optional: `LLM_PROVIDER=gemini`, `EMBEDDING_PROVIDER=gemini`, `GEMINI_API_KEY=...`
+4. **Live Polish IT offers sync (every 6h)**: Add `CVFORGE_URL` (your Azure app URL) and `SYNC_TOKEN` as GitHub repository secrets. `.github/workflows/sync-offers.yml` automatically fetches up to 35 newest unseen offers from `czyjesteldorado.pl` every 6 hours and upserts them with vector embeddings.
+
 ### Optional: Enable Google Gemini (LLM + Embeddings)
 
 Copy `.env.example` to `.env` and add your Gemini API key (free tier works):
@@ -107,6 +120,7 @@ Structured JSON outputs (`response_schema=TailoredCvDraft`) are validated by the
 | `GET /api/profile/demo` | Canonical demo candidate profile JSON |
 | `POST /api/profile/parse-pdf` | Multipart PDF upload parsed with `pypdf` into structured `CandidateProfile` JSON |
 | `POST /api/offers/match` | Hybrid lexical-alias + vector cosine matching against indexed IT offers |
+| `POST /api/sync/run` | Bounded sync of newest unseen `czyjesteldorado.pl` offers with embeddings (`X-Sync-Token` protected) |
 | `POST /api/cv/generate/stream` | Server-Sent Events (SSE) stream emitting live LangGraph node updates and the final verified CV |
 | `POST /api/cv/generate` | Synchronous JSON equivalent returning `run_id`, verification metadata, structured CV, and ATS HTML |
 | `GET /api/cv/{run_id}/html` | Standalone monochrome ATS Layout A HTML document |
