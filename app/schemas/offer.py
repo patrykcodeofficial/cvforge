@@ -28,7 +28,8 @@ class OfferMatchRequest(BaseModel):
     skills: list[str] = Field(default_factory=list)
     role: str = ""
     summary: str = ""
-    limit: int = Field(default=6, ge=1, le=20)
+    limit: int = Field(default=10, ge=1, le=50)
+    offset: int = Field(default=0, ge=0, le=49)
 
 
 class OfferMatchItem(BaseModel):
@@ -43,6 +44,10 @@ class OfferMatchItem(BaseModel):
 
 class OfferMatchResponse(BaseModel):
     total_offers: int
+    offset: int = 0
+    limit: int = 10
+    max_results: int = 50
+    has_more: bool = False
     matches: list[OfferMatchItem]
 
 

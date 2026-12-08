@@ -135,12 +135,46 @@ async def test_hybrid_offer_matching_with_aliases(client: AsyncClient) -> None:
     assert resp.status_code == 200
     data = resp.json()
     assert data["total_offers"] == 16
+    assert data["offset"] == 0
+    assert data["limit"] == 6
+    assert data["max_results"] == 50
+    assert data["has_more"] is True
     assert len(data["matches"]) == 6
     top = data["matches"][0]
     assert top["offer"]["slug"] == "klara-health-fullstack-react-python"
     assert top["match_pct"] == 100
     assert set(top["matched_skills"]) == {"React", "TypeScript", "Python", "FastAPI", "PostgreSQL", "Docker"}
     assert top["missing_skills"] == []
+
+
+async def test_offer_matching_pagination_offset_and_has_more(client: AsyncClient) -> None:
+    payload = {
+        "skills": ["React", "TypeScript", "Python", "FastAPI", "PostgreSQL"],
+        "role": "Junior Full-Stack Developer",
+        "limit": 10,
+        "offset": 0,
+    }
+    page1 = (await client.post("/api/offers/match", json=payload)).json()
+    assert page1["total_offers"] == 16
+    assert page1["offset"] == 0
+    assert page1["limit"] == 10
+    assert page1["max_results"] == 50
+    assert page1["has_more"] is True
+    assert len(page1["matches"]) == 10
+
+    page2 = (
+        await client.post("/api/offers/match", json={**payload, "offset": 10})
+    ).json()
+    assert page2["total_offers"] == 16
+    assert page2["offset"] == 10
+    assert page2["has_more"] is False
+    assert len(page2["matches"]) == 6
+
+    ids1 = {m["offer"]["id"] for m in page1["matches"]}
+    ids2 = {m["offer"]["id"] for m in page2["matches"]}
+    assert ids1.isdisjoint(ids2)
+    pcts = [m["match_pct"] for m in page1["matches"] + page2["matches"]]
+    assert pcts == sorted(pcts, reverse=True)
 
 
 async def test_sync_cv_generation_and_html_and_pdf_endpoints(client: AsyncClient) -> None:

@@ -236,10 +236,12 @@ def _format_salaries(salaries: list[dict[str, Any]]) -> str:
         if s_min is None and s_max is None:
             continue
         currency = str(item.get("currency") or "PLN").upper()
+        period = str(item.get("period") or "").lower()
+        suffix = "/h" if period == "hour" else ("/d" if period == "day" else "")
         if s_min is not None and s_max is not None:
-            return f"{_format_salary_amount(s_min)} – {_format_salary_amount(s_max)} {currency}"
+            return f"{_format_salary_amount(s_min)} – {_format_salary_amount(s_max)} {currency}{suffix}"
         bound = s_min if s_min is not None else s_max
-        return f"od {_format_salary_amount(bound)} {currency}"
+        return f"od {_format_salary_amount(bound)} {currency}{suffix}"
     return "Widełki niepodane"
 
 

@@ -880,8 +880,10 @@
 
             <!-- Spacious Ranked Horizontal Offer Rows -->
             <div id="offersListWrap" class="hidden space-y-3">
-              <p id="offersSummaryLine" class="text-xs cvf-muted px-1">6 dopasowanych ofert</p>
+              <p id="offersSummaryLine" class="text-xs cvf-muted px-1">10 dopasowanych ofert</p>
               <div id="offersList" class="space-y-2.5"></div>
+              <div id="offersScrollSentinel" class="h-1" aria-hidden="true"></div>
+              <p id="offersFooterStatus" class="hidden text-xs cvf-muted text-center pt-2 pb-4"></p>
             </div>
           </div>
 
@@ -1075,6 +1077,10 @@
         { node: 'verify_and_fit', label: 'Skład 1 strony A4' }
       ];
 
+      const OFFERS_PAGE_SIZE = 10;
+      const OFFERS_MAX_REQUESTS = 5;
+      const OFFERS_MAX_RESULTS = 50;
+
       /* ------------------------------------------------------------------
          2. Application State
       ------------------------------------------------------------------ */
@@ -1091,6 +1097,15 @@
         activeOfferSource: 'pool', // 'pool' | 'custom'
         selectedPoolOffer: null,
         matchedOffers: [],
+        matchedOfferIds: new Set(),
+        offersOffset: 0,
+        offersHasMore: false,
+        offersLoadingMore: false,
+        offersTotalInDb: 0,
+        offersMaxResults: OFFERS_MAX_RESULTS,
+        offersRequestCount: 0,
+        offersQuerySnapshot: null,
+        offersObserver: null,
         matchRequestSeq: 0,
         matchDebounceId: null,
         lastRunId: null,
@@ -1179,6 +1194,8 @@
         offersListWrap: document.getElementById('offersListWrap'),
         offersSummaryLine: document.getElementById('offersSummaryLine'),
         offersList: document.getElementById('offersList'),
+        offersScrollSentinel: document.getElementById('offersScrollSentinel'),
+        offersFooterStatus: document.getElementById('offersFooterStatus'),
 
         rightPanelCustom: document.getElementById('rightPanelCustom'),
         offerTextarea: document.getElementById('offerTextarea'),
@@ -1235,6 +1252,10 @@
 
       function normalizeText(str) {
         return (str || '').toLowerCase().trim();
+      }
+
+      function formatCountPl(n) {
+        return String(Number(n) || 0).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
       }
 
       function slugifyHandle(name) {
@@ -1389,36 +1410,212 @@
       /* ------------------------------------------------------------------
          5. Real Backend API Calls
       ------------------------------------------------------------------ */
+      function teardownOffersObserver() {
+        if (state.offersObserver) {
+          state.offersObserver.disconnect();
+          state.offersObserver = null;
+        }
+      }
+
+      function setupOffersObserver() {
+        teardownOffersObserver();
+        if (typeof IntersectionObserver === 'undefined' || !els.offersScrollSentinel) return;
+        if (!state.offersHasMore || state.offersRequestCount >= OFFERS_MAX_REQUESTS) return;
+        state.offersObserver = new IntersectionObserver(function (entries) {
+          for (let i = 0; i < entries.length; i += 1) {
+            if (
+              entries[i].isIntersecting &&
+              state.rightStage === 'browse' &&
+              state.rightMode === 'offers' &&
+              state.offersHasMore &&
+              !state.offersLoadingMore &&
+              state.offersRequestCount < OFFERS_MAX_REQUESTS &&
+              state.matchedOffers.length < state.offersMaxResults
+            ) {
+              fetchNextOffersPage();
+              break;
+            }
+          }
+        }, { root: null, rootMargin: '220px', threshold: 0 });
+        state.offersObserver.observe(els.offersScrollSentinel);
+      }
+
+      function updateOffersSummaryAndFooter() {
+        const loaded = state.matchedOffers.length;
+        const total = state.offersTotalInDb;
+        const cap = Math.min(state.offersMaxResults || OFFERS_MAX_RESULTS, total || OFFERS_MAX_RESULTS);
+
+        if (total > loaded) {
+          els.offersSummaryLine.textContent = total > cap
+            ? formatCountPl(loaded) + ' z ' + formatCountPl(total) + ' ofert (top ' + formatCountPl(cap) + ')'
+            : formatCountPl(loaded) + ' z ' + formatCountPl(total) + ' ofert';
+        } else {
+          els.offersSummaryLine.textContent = formatCountPl(loaded) + ' dopasowanych ofert';
+        }
+
+        if (state.offersLoadingMore) {
+          els.offersFooterStatus.textContent = 'Ładowanie kolejnych ofert…';
+          els.offersFooterStatus.classList.remove('hidden');
+        } else if (!state.offersHasMore || state.offersRequestCount >= OFFERS_MAX_REQUESTS || loaded >= state.offersMaxResults) {
+          if (total > state.offersMaxResults && loaded >= state.offersMaxResults) {
+            els.offersFooterStatus.textContent =
+              'Wyświetlono ' + formatCountPl(loaded) + ' najlepszych z ' + formatCountPl(total) + ' ofert';
+            els.offersFooterStatus.classList.remove('hidden');
+          } else if (total > 0 && loaded > 0) {
+            els.offersFooterStatus.textContent =
+              'Wyświetlono ' + formatCountPl(loaded) + ' z ' + formatCountPl(total) + ' ofert';
+            els.offersFooterStatus.classList.remove('hidden');
+          } else {
+            els.offersFooterStatus.classList.add('hidden');
+          }
+        } else {
+          els.offersFooterStatus.classList.add('hidden');
+        }
+      }
+
       async function fetchMatchedOffers(forceStagger) {
         const activeSkills = getActiveSkills();
+        teardownOffersObserver();
+
         if (activeSkills.length === 0) {
+          state.matchRequestSeq += 1;
           state.offersRevealed = false;
           state.matchedOffers = [];
+          state.matchedOfferIds = new Set();
+          state.offersOffset = 0;
+          state.offersHasMore = false;
+          state.offersLoadingMore = false;
+          state.offersTotalInDb = 0;
+          state.offersRequestCount = 0;
+          state.offersQuerySnapshot = null;
           els.offersEmptyState.classList.remove('hidden');
           els.offersListWrap.classList.add('hidden');
+          els.offersFooterStatus.classList.add('hidden');
           return;
         }
 
         const seq = ++state.matchRequestSeq;
+        const snapshot = {
+          skills: activeSkills.slice(),
+          role: state.profile.role || '',
+          summary: state.profile.summary || ''
+        };
+        state.offersQuerySnapshot = snapshot;
+        state.offersOffset = 0;
+        state.offersHasMore = false;
+        state.offersLoadingMore = false;
+        state.offersRequestCount = 0;
+
         try {
           const res = await fetch('/api/offers/match', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              skills: activeSkills,
-              role: state.profile.role || '',
-              summary: state.profile.summary || '',
-              limit: 6
+              skills: snapshot.skills,
+              role: snapshot.role,
+              summary: snapshot.summary,
+              limit: OFFERS_PAGE_SIZE,
+              offset: 0
             })
           });
           if (!res.ok) throw new Error('HTTP ' + res.status);
           const data = await res.json();
           if (seq !== state.matchRequestSeq) return;
-          state.matchedOffers = data.matches || [];
+
+          const incoming = Array.isArray(data.matches) ? data.matches : [];
+          const seen = new Set();
+          const deduped = [];
+          incoming.forEach(function (item) {
+            const oid = item && item.offer ? item.offer.id : null;
+            if (oid === null || seen.has(oid)) return;
+            seen.add(oid);
+            deduped.push(item);
+          });
+
+          state.matchedOffers = deduped;
+          state.matchedOfferIds = seen;
+          state.offersTotalInDb = Number(data.total_offers || deduped.length);
+          state.offersMaxResults = Number(data.max_results || OFFERS_MAX_RESULTS);
+          state.offersRequestCount = 1;
+          state.offersOffset = deduped.length;
+          state.offersHasMore = Boolean(data.has_more) &&
+            state.offersRequestCount < OFFERS_MAX_REQUESTS &&
+            state.matchedOffers.length < state.offersMaxResults;
+
           renderMatchedOffers(forceStagger);
+          setupOffersObserver();
         } catch (err) {
           if (seq !== state.matchRequestSeq) return;
           showToast('Nie udało się pobrać dopasowanych ofert.');
+        }
+      }
+
+      async function fetchNextOffersPage() {
+        if (
+          state.offersLoadingMore ||
+          !state.offersHasMore ||
+          state.offersRequestCount >= OFFERS_MAX_REQUESTS ||
+          state.matchedOffers.length >= state.offersMaxResults ||
+          !state.offersQuerySnapshot
+        ) {
+          return;
+        }
+
+        const seq = state.matchRequestSeq;
+        const snapshot = state.offersQuerySnapshot;
+        const nextOffset = state.offersOffset;
+
+        state.offersLoadingMore = true;
+        updateOffersSummaryAndFooter();
+
+        try {
+          const res = await fetch('/api/offers/match', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              skills: snapshot.skills,
+              role: snapshot.role,
+              summary: snapshot.summary,
+              limit: OFFERS_PAGE_SIZE,
+              offset: nextOffset
+            })
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          if (seq !== state.matchRequestSeq) return;
+
+          const incoming = Array.isArray(data.matches) ? data.matches : [];
+          const fresh = [];
+          incoming.forEach(function (item) {
+            const oid = item && item.offer ? item.offer.id : null;
+            if (oid === null || state.matchedOfferIds.has(oid)) return;
+            state.matchedOfferIds.add(oid);
+            state.matchedOffers.push(item);
+            fresh.push(item);
+          });
+
+          state.offersRequestCount += 1;
+          state.offersTotalInDb = Number(data.total_offers || state.offersTotalInDb);
+          state.offersMaxResults = Number(data.max_results || state.offersMaxResults);
+          state.offersOffset = nextOffset + incoming.length;
+          state.offersHasMore = Boolean(data.has_more) &&
+            fresh.length > 0 &&
+            state.offersRequestCount < OFFERS_MAX_REQUESTS &&
+            state.matchedOffers.length < state.offersMaxResults;
+          state.offersLoadingMore = false;
+
+          appendMatchedOffers(fresh);
+          updateOffersSummaryAndFooter();
+          if (!state.offersHasMore) {
+            teardownOffersObserver();
+          }
+        } catch (err) {
+          if (seq !== state.matchRequestSeq) return;
+          state.offersLoadingMore = false;
+          state.offersHasMore = false;
+          teardownOffersObserver();
+          updateOffersSummaryAndFooter();
+          showToast('Nie udało się wczytać kolejnych ofert.');
         }
       }
 
@@ -1624,12 +1821,74 @@
         updateFormActionLinks();
       }
 
+      function createOfferRowElement(item, staggerIdx, shouldStagger) {
+        const offer = item.offer;
+        const row = document.createElement('div');
+        row.className = 'cvf-offer-row rounded-2xl px-5 py-4 grid grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1.25fr)_auto_auto_auto] xl:items-center gap-3.5' +
+          (shouldStagger ? ' cvf-row-stagger' : '');
+        if (shouldStagger) {
+          row.style.animationDelay = (Math.min(staggerIdx, 9) * 50) + 'ms';
+        }
+
+        const allMatched = item.matched_skills || [];
+        const allMissing = item.missing_skills || [];
+        const maxSkillPills = 5;
+        const maxMatchedPills = allMissing.length > 0 ? 4 : maxSkillPills;
+        const matchedPills = allMatched.slice(0, maxMatchedPills).map(function (s) {
+          return { name: s, hit: true };
+        });
+        const remainingSlots = Math.max(0, maxSkillPills - matchedPills.length);
+        const missingPills = allMissing.slice(0, remainingSlots).map(function (s) {
+          return { name: s, hit: false };
+        });
+        const displayPills = matchedPills.concat(missingPills);
+        const hiddenSkills = allMatched.slice(matchedPills.length).concat(allMissing.slice(missingPills.length));
+        const pctClass = item.match_pct >= 60 ? 'cvf-match-high' : 'cvf-match-mid';
+
+        const pillsHtml = displayPills.map(function (p) {
+          return '<span class="' + (p.hit ? 'cvf-skill-hit' : 'cvf-skill-miss') +
+            ' rounded-full px-2.5 py-0.5 text-xs font-medium">' + escapeHtml(p.name) + '</span>';
+        }).join('') + (hiddenSkills.length > 0
+          ? '<span class="cvf-skill-miss cvf-mono rounded-full px-2 py-0.5 text-xs font-medium" title="' +
+            escapeHtml(hiddenSkills.join(', ')) + '">+' + hiddenSkills.length + '</span>'
+          : '');
+
+        row.innerHTML =
+          '<div class="min-w-0">' +
+            '<h3 class="text-[14.5px] font-semibold cvf-ink leading-snug">' + escapeHtml(offer.title) + '</h3>' +
+            '<p class="text-xs cvf-muted mt-0.5">' + escapeHtml(offer.company + ' · ' + offer.city + ' · ' + offer.work_mode) + '</p>' +
+          '</div>' +
+          '<div class="flex flex-wrap items-center gap-1.5">' + pillsHtml + '</div>' +
+          '<div class="flex items-center justify-between gap-3 xl:contents">' +
+            '<span class="cvf-mono text-xs cvf-secondary whitespace-nowrap tabular-nums">' + escapeHtml(offer.salary) + '</span>' +
+            '<span class="' + pctClass + ' cvf-mono text-xs font-semibold px-2.5 py-0.5 rounded-full tabular-nums whitespace-nowrap">' + item.match_pct + '%</span>' +
+            '<button type="button" data-gen-offer="' + escapeHtml(String(offer.id)) + '" class="cvf-btn-primary rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer">Generuj CV</button>' +
+          '</div>';
+
+        const genBtn = row.querySelector('[data-gen-offer]');
+        genBtn.addEventListener('click', function () {
+          state.activeOfferSource = 'pool';
+          state.selectedPoolOffer = offer;
+          startGenerationRun();
+        });
+
+        return row;
+      }
+
+      function appendMatchedOffers(newItems) {
+        if (!newItems || !newItems.length) return;
+        newItems.forEach(function (item, idx) {
+          els.offersList.appendChild(createOfferRowElement(item, idx, true));
+        });
+      }
+
       function renderMatchedOffers(forceStagger) {
         const activeSkills = getActiveSkills();
         if (activeSkills.length === 0 || state.matchedOffers.length === 0) {
           state.offersRevealed = false;
           els.offersEmptyState.classList.remove('hidden');
           els.offersListWrap.classList.add('hidden');
+          els.offersFooterStatus.classList.add('hidden');
           return;
         }
 
@@ -1639,62 +1898,11 @@
         els.offersEmptyState.classList.add('hidden');
         els.offersListWrap.classList.remove('hidden');
 
-        els.offersSummaryLine.textContent = state.matchedOffers.length + ' dopasowanych ofert';
         els.offersList.innerHTML = '';
-
         state.matchedOffers.forEach(function (item, idx) {
-          const offer = item.offer;
-          const row = document.createElement('div');
-          row.className = 'cvf-offer-row rounded-2xl px-5 py-4 grid grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1.25fr)_auto_auto_auto] xl:items-center gap-3.5' +
-            (shouldStagger ? ' cvf-row-stagger' : '');
-          if (shouldStagger) {
-            row.style.animationDelay = (idx * 70) + 'ms';
-          }
-
-          const allMatched = item.matched_skills || [];
-          const allMissing = item.missing_skills || [];
-          const maxSkillPills = 5;
-          const maxMatchedPills = allMissing.length > 0 ? 4 : maxSkillPills;
-          const matchedPills = allMatched.slice(0, maxMatchedPills).map(function (s) {
-            return { name: s, hit: true };
-          });
-          const remainingSlots = Math.max(0, maxSkillPills - matchedPills.length);
-          const missingPills = allMissing.slice(0, remainingSlots).map(function (s) {
-            return { name: s, hit: false };
-          });
-          const displayPills = matchedPills.concat(missingPills);
-          const hiddenSkills = allMatched.slice(matchedPills.length).concat(allMissing.slice(missingPills.length));
-          const pctClass = item.match_pct >= 60 ? 'cvf-match-high' : 'cvf-match-mid';
-
-          const pillsHtml = displayPills.map(function (p) {
-            return '<span class="' + (p.hit ? 'cvf-skill-hit' : 'cvf-skill-miss') +
-              ' rounded-full px-2.5 py-0.5 text-xs font-medium">' + escapeHtml(p.name) + '</span>';
-          }).join('') + (hiddenSkills.length > 0
-            ? '<span class="cvf-skill-miss cvf-mono rounded-full px-2 py-0.5 text-xs font-medium" title="' +
-              escapeHtml(hiddenSkills.join(', ')) + '">+' + hiddenSkills.length + '</span>'
-            : '');
-
-          row.innerHTML =
-            '<div class="min-w-0">' +
-              '<h3 class="text-[14.5px] font-semibold cvf-ink leading-snug">' + escapeHtml(offer.title) + '</h3>' +
-              '<p class="text-xs cvf-muted mt-0.5">' + escapeHtml(offer.company + ' · ' + offer.city + ' · ' + offer.work_mode) + '</p>' +
-            '</div>' +
-            '<div class="flex flex-wrap items-center gap-1.5">' + pillsHtml + '</div>' +
-            '<div class="flex items-center justify-between gap-3 xl:contents">' +
-              '<span class="cvf-mono text-xs cvf-secondary whitespace-nowrap tabular-nums">' + escapeHtml(offer.salary) + '</span>' +
-              '<span class="' + pctClass + ' cvf-mono text-xs font-semibold px-2.5 py-0.5 rounded-full tabular-nums whitespace-nowrap">' + item.match_pct + '%</span>' +
-              '<button type="button" data-gen-offer="' + escapeHtml(String(offer.id)) + '" class="cvf-btn-primary rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer">Generuj CV</button>' +
-            '</div>';
-
-          const genBtn = row.querySelector('[data-gen-offer]');
-          genBtn.addEventListener('click', function () {
-            state.activeOfferSource = 'pool';
-            state.selectedPoolOffer = offer;
-            startGenerationRun();
-          });
-
-          els.offersList.appendChild(row);
+          els.offersList.appendChild(createOfferRowElement(item, idx, shouldStagger));
         });
+        updateOffersSummaryAndFooter();
       }
 
       function onProfileSkillsChanged(forceStagger) {
@@ -1952,6 +2160,8 @@
 
       function resetToStart() {
         cancelActiveStream();
+        teardownOffersObserver();
+        state.matchRequestSeq += 1;
         state.uiTimeouts.forEach(function (id) { clearTimeout(id); });
         state.uiTimeouts = [];
         els.leftInner.style.transition = '';
@@ -1967,6 +2177,14 @@
         state.activeOfferSource = 'pool';
         state.selectedPoolOffer = null;
         state.matchedOffers = [];
+        state.matchedOfferIds = new Set();
+        state.offersOffset = 0;
+        state.offersHasMore = false;
+        state.offersLoadingMore = false;
+        state.offersTotalInDb = 0;
+        state.offersMaxResults = OFFERS_MAX_RESULTS;
+        state.offersRequestCount = 0;
+        state.offersQuerySnapshot = null;
         state.lastRunId = null;
         state.lastCvResult = null;
         state.offerText = '';

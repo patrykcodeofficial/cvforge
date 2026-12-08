@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
@@ -17,6 +19,8 @@ from sqlalchemy.ext.asyncio import (
 
 from app.config import Settings, get_settings
 from app.db.models import Base
+
+logger = logging.getLogger(__name__)
 
 _SSL_REQUIRE_MODES = frozenset({"require", "verify-ca", "verify-full", "prefer"})
 _ASYNCPG_UNSUPPORTED_PARAMS = frozenset({"sslmode", "channel_binding"})
@@ -94,6 +98,61 @@ def build_engine(database_url: str) -> AsyncEngine:
     )
 
 
+async def ensure_postgres_keywords_jsonb(conn: AsyncConnection) -> None:
+    """Convert `job_offers.keywords` from JSON to JSONB on PostgreSQL if needed (idempotent)."""
+    if conn.dialect.name != "postgresql":
+        return
+    data_type = await conn.scalar(
+        text(
+            "SELECT data_type FROM information_schema.columns "
+            "WHERE table_schema = current_schema() "
+            "AND table_name = 'job_offers' "
+            "AND column_name = 'keywords'"
+        )
+    )
+    if data_type and str(data_type).lower() != "jsonb":
+        await conn.execute(
+            text(
+                "ALTER TABLE job_offers "
+                "ALTER COLUMN keywords TYPE jsonb USING keywords::jsonb"
+            )
+        )
+
+
+async def ensure_postgres_search_indexes(conn: AsyncConnection) -> None:
+    """Ensure JSONB column type, pgvector HNSW index, and JSONB GIN index exist on PostgreSQL."""
+    if conn.dialect.name != "postgresql":
+        return
+
+    try:
+        async with conn.begin_nested():
+            await ensure_postgres_keywords_jsonb(conn)
+    except Exception as exc:  # pragma: no cover - defensive guard for restricted PG roles
+        logger.warning("Could not ensure JSONB type on job_offers.keywords: %s", exc)
+
+    try:
+        async with conn.begin_nested():
+            await conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_job_offers_embedding_hnsw "
+                    "ON job_offers USING hnsw (embedding vector_cosine_ops)"
+                )
+            )
+    except Exception as exc:  # pragma: no cover - defensive guard if pgvector lacks HNSW
+        logger.warning("Could not create HNSW index on job_offers.embedding: %s", exc)
+
+    try:
+        async with conn.begin_nested():
+            await conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_job_offers_keywords_gin "
+                    "ON job_offers USING gin (keywords)"
+                )
+            )
+    except Exception as exc:  # pragma: no cover - defensive guard
+        logger.warning("Could not create GIN index on job_offers.keywords: %s", exc)
+
+
 class DatabaseManager:
     """Holds async engine and sessionmaker for runtime or tests."""
 
@@ -106,12 +165,26 @@ class DatabaseManager:
             expire_on_commit=False,
         )
 
-    async def init_schema(self) -> None:
-        """Create tables if they do not exist (and pgvector extension on PostgreSQL)."""
+    async def init_schema(self, create_search_indexes: bool = True) -> None:
+        """Create tables if they do not exist (plus pgvector extension & search indexes on PG)."""
         async with self.engine.begin() as conn:
             if conn.dialect.name == "postgresql":
                 await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             await conn.run_sync(Base.metadata.create_all)
+            if conn.dialect.name == "postgresql":
+                if create_search_indexes:
+                    await ensure_postgres_search_indexes(conn)
+                else:
+                    await ensure_postgres_keywords_jsonb(conn)
+
+    async def ensure_search_indexes(self, analyze: bool = False) -> None:
+        """Idempotently create HNSW + GIN indexes on PostgreSQL (and optionally ANALYZE)."""
+        async with self.engine.begin() as conn:
+            if conn.dialect.name != "postgresql":
+                return
+            await ensure_postgres_search_indexes(conn)
+            if analyze:
+                await conn.execute(text("ANALYZE job_offers"))
 
     async def dispose(self) -> None:
         await self.engine.dispose()

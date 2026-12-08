@@ -1,17 +1,22 @@
-"""Hybrid job offer matching: implied-skill overlap, seniority alignment, and pgvector similarity."""
+"""Hybrid job offer matching: 2-stage PG retrieval (GIN + HNSW), implied skills, and seniority."""
 
 from __future__ import annotations
 
 import math
 import re
+from dataclasses import dataclass
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Float, Text, cast, func, literal, select
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import JobOfferModel
 from app.schemas.offer import JobOfferOut, OfferMatchItem, OfferMatchRequest, OfferMatchResponse
 from app.services.embeddings import EmbeddingProvider, cosine_similarity, get_embedding_provider
 from app.services.skills import (
+    SKILL_CATALOG,
+    canonical_skill_name,
     expand_implied_skills,
     extract_skills_from_text,
     is_noise_keyword,
@@ -20,6 +25,51 @@ from app.services.skills import (
 )
 
 RRF_K = 60.0
+MAX_MATCH_RESULTS = 50
+PG_CANDIDATE_POOL_PER_CHANNEL = 250
+
+_LIGHTWEIGHT_OFFER_COLUMNS = (
+    JobOfferModel.id,
+    JobOfferModel.slug,
+    JobOfferModel.title,
+    JobOfferModel.company,
+    JobOfferModel.city,
+    JobOfferModel.work_mode,
+    JobOfferModel.salary,
+    JobOfferModel.seniority,
+    JobOfferModel.language,
+    JobOfferModel.keywords,
+    JobOfferModel.url,
+)
+
+_CANONICAL_KEY_TO_TERMS: dict[str, tuple[str, ...]] = {}
+for _entry in SKILL_CATALOG:
+    _terms: set[str] = {
+        _entry.canonical,
+        _entry.canonical.lower(),
+        _entry.canonical.upper(),
+    }
+    for _alias in _entry.aliases:
+        _terms.add(_alias)
+        _terms.add(_alias.title())
+        _terms.add(_alias.upper())
+    _CANONICAL_KEY_TO_TERMS[skill_key(_entry.canonical)] = tuple(sorted(_terms))
+
+
+@dataclass(slots=True)
+class _OfferCandidate:
+    id: int
+    slug: str
+    title: str
+    company: str
+    city: str
+    work_mode: str
+    salary: str
+    seniority: str
+    language: str
+    keywords: list[str]
+    url: str | None
+    description: str = ""
 
 ROLE_STOPWORDS: frozenset[str] = frozenset(
     {
@@ -163,7 +213,11 @@ def _seniority_adjustment(candidate_level: str | None, offer_level: str | None) 
     return -0.14
 
 
-def _extract_offer_tech_keywords(offer_row: JobOfferModel) -> list[str]:
+def _extract_offer_tech_keywords(
+    offer_row: JobOfferModel | _OfferCandidate,
+    *,
+    allow_description_fallback: bool = True,
+) -> list[str]:
     """Filter non-tech HR/soft noise tags and enrich sparse keyword lists from title/description."""
     raw_keywords = list(offer_row.keywords or [])
     tech_keywords: list[str] = []
@@ -177,7 +231,7 @@ def _extract_offer_tech_keywords(offer_row: JobOfferModel) -> list[str]:
             seen_keys.add(k)
             tech_keywords.append(kw)
 
-    # Enrich sparse offers (<3 tech tags) from title, and if still empty from description
+    # Enrich sparse offers (<3 tech tags) from title (always loaded in Stage 1)
     if len(tech_keywords) < 3 and offer_row.title:
         for extracted in extract_skills_from_text(offer_row.title):
             k = skill_key(extracted)
@@ -185,7 +239,7 @@ def _extract_offer_tech_keywords(offer_row: JobOfferModel) -> list[str]:
                 seen_keys.add(k)
                 tech_keywords.append(extracted)
 
-    if not tech_keywords and offer_row.description:
+    if allow_description_fallback and not tech_keywords and offer_row.description:
         for extracted in extract_skills_from_text(offer_row.description[:800]):
             k = skill_key(extracted)
             if k and k not in seen_keys and not is_noise_keyword(extracted):
@@ -218,7 +272,101 @@ def _build_query_text(req: OfferMatchRequest) -> str:
     return " ".join(p for p in parts if p)
 
 
-def _offer_to_schema(model: JobOfferModel) -> JobOfferOut:
+def _build_lexical_lookup_terms(raw_skills: list[str], expanded_keys: set[str]) -> list[str]:
+    """Build exact string lookup terms for PostgreSQL JSONB `?|` GIN candidate retrieval."""
+    terms: set[str] = set()
+    for key in expanded_keys:
+        terms.update(_CANONICAL_KEY_TO_TERMS.get(key, ()))
+        canon = canonical_skill_name(key)
+        for variant in (canon, key, key.upper(), key.title()):
+            if variant:
+                terms.add(variant)
+    for raw in raw_skills:
+        cleaned = " ".join(raw.strip().split())
+        if not cleaned:
+            continue
+        canon = canonical_skill_name(cleaned)
+        for variant in (cleaned, canon, cleaned.lower(), cleaned.upper(), cleaned.title()):
+            if variant:
+                terms.add(variant)
+    return sorted(terms)
+
+
+def _distance_to_similarity(dist: Any) -> float:
+    if dist is None:
+        return 0.0
+    dist_f = float(dist)
+    if not math.isfinite(dist_f):
+        return 0.0
+    return max(0.0, min(1.0, 1.0 - dist_f))
+
+
+def _row_to_candidate(row: Any) -> tuple[_OfferCandidate, float]:
+    """Convert a lightweight Stage-1 SQL row (11 columns + distance) to (_OfferCandidate, sim)."""
+    candidate = _OfferCandidate(
+        id=int(row[0]),
+        slug=str(row[1]),
+        title=str(row[2]),
+        company=str(row[3]),
+        city=str(row[4]),
+        work_mode=str(row[5]),
+        salary=str(row[6]),
+        seniority=str(row[7]),
+        language=str(row[8]),
+        keywords=list(row[9] or []),
+        url=str(row[10]) if row[10] is not None else None,
+        description="",
+    )
+    return candidate, _distance_to_similarity(row[11])
+
+
+def build_pg_lexical_candidate_stmt(
+    skill_terms: list[str],
+    query_vec: list[float] | None,
+    limit: int = PG_CANDIDATE_POOL_PER_CHANNEL,
+) -> Any:
+    """Build Stage-1 Channel A (JSONB GIN `?|` lexical candidate query without description)."""
+    gin_filter = JobOfferModel.keywords.op("?|")(cast(skill_terms, postgresql.ARRAY(Text)))
+    if query_vec:
+        dist_expr = JobOfferModel.embedding.cosine_distance(query_vec)
+        return (
+            select(*_LIGHTWEIGHT_OFFER_COLUMNS, dist_expr.label("distance"))
+            .where(gin_filter)
+            .order_by(dist_expr)
+            .limit(limit)
+        )
+    return (
+        select(*_LIGHTWEIGHT_OFFER_COLUMNS, literal(None, type_=Float).label("distance"))
+        .where(gin_filter)
+        .order_by(JobOfferModel.id.desc())
+        .limit(limit)
+    )
+
+
+def build_pg_vector_candidate_stmt(
+    query_vec: list[float],
+    limit: int = PG_CANDIDATE_POOL_PER_CHANNEL,
+) -> Any:
+    """Build Stage-1 Channel B (pgvector HNSW `<=>` vector candidate query without description)."""
+    dist_expr = JobOfferModel.embedding.cosine_distance(query_vec)
+    return (
+        select(*_LIGHTWEIGHT_OFFER_COLUMNS, dist_expr.label("distance"))
+        .where(JobOfferModel.embedding.is_not(None))
+        .order_by(dist_expr)
+        .limit(limit)
+    )
+
+
+def build_pg_fallback_candidate_stmt(limit: int = PG_CANDIDATE_POOL_PER_CHANNEL) -> Any:
+    """Build Stage-1 fallback query when neither skills nor query text are provided."""
+    return (
+        select(*_LIGHTWEIGHT_OFFER_COLUMNS, literal(None, type_=Float).label("distance"))
+        .order_by(JobOfferModel.id.desc())
+        .limit(limit)
+    )
+
+
+def _offer_to_schema(model: JobOfferModel | _OfferCandidate) -> JobOfferOut:
     lang = "en" if model.language == "en" else "pl"
     return JobOfferOut(
         id=model.id,
@@ -241,36 +389,13 @@ async def match_job_offers(
     request: OfferMatchRequest,
     embedder: EmbeddingProvider | None = None,
 ) -> OfferMatchResponse:
-    """Rank indexed job offers via hybrid implied-skill overlap, seniority, and vector similarity."""
+    """Rank indexed job offers via 2-stage PG retrieval (GIN + HNSW) or SQLite hybrid scoring."""
     provider = embedder or get_embedding_provider()
     query_text = _build_query_text(request)
     query_vec = await provider.embed(query_text) if query_text else []
 
     dialect_name = session.bind.dialect.name if session.bind is not None else "sqlite"
-
-    # On PostgreSQL with pgvector, delegate vector cosine distance to pgvector `<=>` operator
-    rows_with_semantic: list[tuple[JobOfferModel, float]] = []
-    has_nonzero_query = bool(query_vec) and any(v != 0.0 for v in query_vec)
-    if dialect_name == "postgresql" and has_nonzero_query:
-        distance_expr = JobOfferModel.embedding.cosine_distance(query_vec).label("distance")
-        stmt = select(JobOfferModel, distance_expr).order_by(distance_expr)
-        result = await session.execute(stmt)
-        for offer_row, dist in result.all():
-            if dist is not None:
-                dist_f = float(dist)
-                sim = max(0.0, min(1.0, 1.0 - dist_f)) if math.isfinite(dist_f) else 0.0
-            else:
-                sim = 0.0
-            rows_with_semantic.append((offer_row, sim))
-    else:
-        offers = list((await session.scalars(select(JobOfferModel))).all())
-        for offer_row in offers:
-            emb = offer_row.embedding or []
-            sim = cosine_similarity(query_vec, emb) if (query_vec and emb) else 0.0
-            rows_with_semantic.append((offer_row, sim))
-
-    if not rows_with_semantic:
-        return OfferMatchResponse(total_offers=0, matches=[])
+    effective_limit = min(request.limit, max(0, MAX_MATCH_RESULTS - request.offset))
 
     # Build direct & implied user skill maps (implied skills are strictly for offer matching)
     direct_user_keys = {skill_key(s) for s in request.skills if s.strip()}
@@ -278,9 +403,94 @@ async def match_job_offers(
     role_tokens = _extract_role_tokens(request.role)
     candidate_seniority = _infer_candidate_seniority(request.role, request.summary)
 
+    rows_with_semantic: list[tuple[JobOfferModel | _OfferCandidate, float]] = []
+    has_nonzero_query = bool(query_vec) and any(v != 0.0 for v in query_vec)
+    total_offers = 0
+
+    if dialect_name == "postgresql":
+        total_offers = int(
+            (await session.scalar(select(func.count()).select_from(JobOfferModel))) or 0
+        )
+        if total_offers == 0 or effective_limit <= 0:
+            return OfferMatchResponse(
+                total_offers=total_offers,
+                offset=request.offset,
+                limit=request.limit,
+                max_results=MAX_MATCH_RESULTS,
+                has_more=False,
+                matches=[],
+            )
+
+        # Stage 1: Lightweight bounded candidate retrieval (never pulls all rows or descriptions)
+        candidates_by_id: dict[int, tuple[_OfferCandidate, float]] = {}
+
+        def _merge_rows(raw_rows: list[Any]) -> None:
+            for row in raw_rows:
+                cand, sim = _row_to_candidate(row)
+                existing = candidates_by_id.get(cand.id)
+                if existing is None or sim > existing[1]:
+                    candidates_by_id[cand.id] = (cand, sim)
+
+        skill_terms = (
+            _build_lexical_lookup_terms(request.skills, expanded_user_keys)
+            if direct_user_keys
+            else []
+        )
+        if skill_terms:
+            stmt_lex = build_pg_lexical_candidate_stmt(
+                skill_terms=skill_terms,
+                query_vec=query_vec if has_nonzero_query else None,
+                limit=PG_CANDIDATE_POOL_PER_CHANNEL,
+            )
+            _merge_rows(list((await session.execute(stmt_lex)).all()))
+
+        if has_nonzero_query:
+            stmt_vec = build_pg_vector_candidate_stmt(
+                query_vec=query_vec,
+                limit=PG_CANDIDATE_POOL_PER_CHANNEL,
+            )
+            _merge_rows(list((await session.execute(stmt_vec)).all()))
+
+        if not skill_terms and not has_nonzero_query:
+            stmt_fb = build_pg_fallback_candidate_stmt(limit=PG_CANDIDATE_POOL_PER_CHANNEL)
+            _merge_rows(list((await session.execute(stmt_fb)).all()))
+
+        rows_with_semantic = list(candidates_by_id.values())
+    else:
+        offers = list((await session.scalars(select(JobOfferModel))).all())
+        total_offers = len(offers)
+        if total_offers == 0 or effective_limit <= 0:
+            return OfferMatchResponse(
+                total_offers=total_offers,
+                offset=request.offset,
+                limit=request.limit,
+                max_results=MAX_MATCH_RESULTS,
+                has_more=False,
+                matches=[],
+            )
+        for offer_row in offers:
+            emb = offer_row.embedding or []
+            sim = cosine_similarity(query_vec, emb) if (query_vec and emb) else 0.0
+            rows_with_semantic.append((offer_row, sim))
+
+    if not rows_with_semantic:
+        return OfferMatchResponse(
+            total_offers=total_offers,
+            offset=request.offset,
+            limit=request.limit,
+            max_results=MAX_MATCH_RESULTS,
+            has_more=False,
+            matches=[],
+        )
+
+    # Stage 2: Python reranking over the bounded candidate pool
+    allow_desc_fallback = dialect_name != "postgresql"
     scored_entries: list[dict[str, object]] = []
     for offer_row, semantic_sim in rows_with_semantic:
-        tech_keywords = _extract_offer_tech_keywords(offer_row)
+        tech_keywords = _extract_offer_tech_keywords(
+            offer_row,
+            allow_description_fallback=allow_desc_fallback,
+        )
         direct_matched: list[str] = []
         implied_matched: list[str] = []
         missing: list[str] = []
@@ -406,7 +616,28 @@ async def match_job_offers(
         reverse=True,
     )
 
+    capped_total = min(MAX_MATCH_RESULTS, len(ranked_pairs))
+    page_pairs = ranked_pairs[request.offset : request.offset + effective_limit]
+    page_items = [pair[1] for pair in page_pairs]
+    has_more = (request.offset + len(page_items)) < capped_total
+
+    # Stage 2b (PostgreSQL): Hydrate full descriptions ONLY for the <=10 returned page items
+    if dialect_name == "postgresql" and page_items:
+        page_ids = [item.offer.id for item in page_items]
+        desc_stmt = select(JobOfferModel.id, JobOfferModel.description).where(
+            JobOfferModel.id.in_(page_ids)
+        )
+        desc_rows = (await session.execute(desc_stmt)).all()
+        desc_by_id = {int(row[0]): str(row[1] or "") for row in desc_rows}
+        for item in page_items:
+            if item.offer.id in desc_by_id:
+                item.offer.description = desc_by_id[item.offer.id]
+
     return OfferMatchResponse(
-        total_offers=len(rows_with_semantic),
-        matches=[pair[1] for pair in ranked_pairs[: request.limit]],
+        total_offers=total_offers,
+        offset=request.offset,
+        limit=request.limit,
+        max_results=MAX_MATCH_RESULTS,
+        has_more=has_more,
+        matches=page_items,
     )
