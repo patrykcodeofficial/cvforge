@@ -45,33 +45,22 @@ GENERIC_PHRASES: tuple[str, ...] = (
 _NUMBER_RE = re.compile(r"[0-9]+")
 
 
-def _extract_all_strings(obj: Any) -> list[str]:
-    if isinstance(obj, str):
-        return [obj]
-    if isinstance(obj, list):
-        out: list[str] = []
-        for item in obj:
-            out.extend(_extract_all_strings(item))
-        return out
-    if isinstance(obj, dict):
-        out = []
-        for val in obj.values():
-            out.extend(_extract_all_strings(val))
-        return out
-    return []
-
-
 def _extract_catalog_skills_in_text(text: str) -> set[str]:
     """Return canonical skill keys explicitly mentioned in text."""
     found: set[str] = set()
     for entry in SKILL_CATALOG:
         for alias in entry.aliases:
-            # Skip very short ambiguous words inside prose checks unless exact uppercase match
-            if alias in ("go", "ai", "ts", "js"):
+            if alias == "go":
                 if re.search(
-                    r"(?:^|[^a-zA-Z0-9_+#.])"
-                    + re.escape(entry.canonical)
-                    + r"(?:$|(?![a-zA-Z0-9_+#])(?!\.[a-zA-Z0-9]))",
+                    r"(?:^|[^a-zA-Z0-9_+#.])Go(?!-to-market)(?:$|(?![a-zA-Z0-9_+#])(?!\.[a-zA-Z0-9]))",
+                    text,
+                ):
+                    found.add(skill_key(entry.canonical))
+                    break
+            elif alias in ("ts", "js"):
+                upper = alias.upper()
+                if re.search(
+                    rf"(?:^|[^a-zA-Z0-9_+#.]){upper}(?:$|(?![a-zA-Z0-9_+#])(?!\.[a-zA-Z0-9]))",
                     text,
                 ):
                     found.add(skill_key(entry.canonical))
@@ -80,6 +69,52 @@ def _extract_catalog_skills_in_text(text: str) -> set[str]:
                 found.add(skill_key(entry.canonical))
                 break
     return found
+
+
+def _collect_substantive_profile_strings(profile: CandidateProfile) -> list[str]:
+    """Collect profile strings relevant for numeric/tech evidence (excluding phone/email/filename)."""
+    parts: list[str] = [profile.role, profile.summary, *profile.skills]
+    for exp in profile.experience:
+        parts.extend(
+            [
+                exp.role,
+                exp.company,
+                exp.location or "",
+                exp.start,
+                exp.end or "",
+                exp.dates_display or "",
+                *exp.highlights,
+                *exp.highlights_en,
+            ]
+        )
+    for proj in profile.projects:
+        parts.extend(
+            [
+                proj.name,
+                proj.description,
+                proj.description_en or "",
+                proj.dates or "",
+                *proj.highlights,
+                *proj.highlights_en,
+            ]
+        )
+    for edu in profile.education:
+        parts.extend(
+            [
+                edu.institution,
+                edu.institution_en or "",
+                edu.degree,
+                edu.degree_en or "",
+                edu.field or "",
+                edu.field_en or "",
+                edu.start,
+                edu.end or "",
+                edu.dates_display or "",
+            ]
+        )
+    for lang in profile.languages:
+        parts.extend([lang.name, lang.level, lang.name_en or "", lang.level_en or ""])
+    return [p for p in parts if p]
 
 
 def _check_items(
@@ -184,31 +219,71 @@ def validate_tailored_cv(profile: CandidateProfile, draft: TailoredCvDraft) -> l
             f"summary: {len(summary_words)} words, allowed at most {MAX_SUMMARY_WORDS}"
         )
 
-    profile_all_strings = _extract_all_strings(profile.model_dump())
-    profile_joined = " ".join(profile_all_strings)
+    profile_substantive = _collect_substantive_profile_strings(profile)
+    profile_joined = " ".join(profile_substantive)
     known_numbers = set(_NUMBER_RE.findall(profile_joined))
     allowed_tech_keys = known_skills | _extract_catalog_skills_in_text(profile_joined)
 
-    checked_texts: list[tuple[str, str]] = [
-        ("headline", draft.headline),
-        ("summary", draft.summary),
+    # Exempt verbatim candidate-authored bullets from GENERIC_PHRASES rejection
+    verbatim_bullets = {
+        b.strip().lower()
+        for exp in profile.experience
+        for b in (*exp.highlights, *exp.highlights_en)
+        if b.strip()
+    } | {
+        b.strip().lower()
+        for proj in profile.projects
+        for b in (*proj.highlights, *proj.highlights_en)
+        if b.strip()
+    }
+
+    checked_texts: list[tuple[str, str, bool]] = [
+        ("headline", draft.headline, True),
+        ("summary", draft.summary, True),
     ]
+    for group in draft.skills:
+        checked_texts.append((f'skill group "{group.name}"', group.name, False))
     for exp_item in draft.experience:
+        if exp_item.location:
+            checked_texts.append((f'experience "{exp_item.id}" location', exp_item.location, False))
         for h in exp_item.highlights:
-            checked_texts.append((f'experience "{exp_item.id}"', h))
+            if not h.strip():
+                problems.append(f'experience "{exp_item.id}": contains empty highlight')
+                continue
+            checked_texts.append(
+                (f'experience "{exp_item.id}"', h, h.strip().lower() not in verbatim_bullets)
+            )
     for proj_item in draft.projects:
         if proj_item.description:
-            checked_texts.append((f'projects "{proj_item.id}"', proj_item.description))
+            checked_texts.append((f'projects "{proj_item.id}"', proj_item.description, True))
         for h in proj_item.highlights:
-            checked_texts.append((f'projects "{proj_item.id}"', h))
+            if not h.strip():
+                problems.append(f'projects "{proj_item.id}": contains empty highlight')
+                continue
+            checked_texts.append(
+                (f'projects "{proj_item.id}"', h, h.strip().lower() not in verbatim_bullets)
+            )
+    if draft.education:
+        for idx, edu_tr in enumerate(draft.education):
+            for fld_name, fld_val in (
+                ("institution", edu_tr.institution),
+                ("degree", edu_tr.degree),
+                ("field", edu_tr.field),
+            ):
+                if fld_val:
+                    checked_texts.append((f"education {idx + 1} {fld_name}", fld_val, False))
+    if draft.languages:
+        for idx, lang_tr in enumerate(draft.languages):
+            checked_texts.append((f"languages {idx + 1}", f"{lang_tr.name} {lang_tr.level}", False))
 
-    for where, text in checked_texts:
+    for where, text, check_buzzwords in checked_texts:
         lower = text.lower()
-        for phrase in GENERIC_PHRASES:
-            if phrase in lower:
-                problems.append(
-                    f'{where}: "{phrase}" sounds like generic AI filler; state concrete work instead'
-                )
+        if check_buzzwords:
+            for phrase in GENERIC_PHRASES:
+                if phrase in lower:
+                    problems.append(
+                        f'{where}: "{phrase}" sounds like generic AI filler; state concrete work instead'
+                    )
         for num in _NUMBER_RE.findall(text):
             if num not in known_numbers:
                 problems.append(
@@ -219,6 +294,19 @@ def validate_tailored_cv(profile: CandidateProfile, draft: TailoredCvDraft) -> l
             if tech_key not in allowed_tech_keys:
                 problems.append(
                     f'{where}: technology "{tech_key}" is not in the candidate profile'
+                )
+
+    # Guard draft.consent against prompt-injected technologies or fabricated experience claims
+    if draft.consent:
+        for tech_key in sorted(_extract_catalog_skills_in_text(draft.consent)):
+            if tech_key not in allowed_tech_keys:
+                problems.append(
+                    f'consent: technology "{tech_key}" is not in the candidate profile'
+                )
+        for m in re.finditer(r"(\d+)\s*(?:years?|lat|lata|%)", draft.consent, flags=re.IGNORECASE):
+            if m.group(1) not in known_numbers:
+                problems.append(
+                    f'consent: number "{m.group(1)}" is not in the candidate profile'
                 )
 
     return problems
@@ -256,38 +344,55 @@ def apply_tailored_cv(profile: CandidateProfile, draft: TailoredCvDraft) -> CvCo
     )
     links = [{"label": lnk.label, "url": lnk.url} for lnk in profile.links if lnk.url.strip()]
 
-    # Map skills with canonical profile spelling
-    skills = [
-        SkillGroup(
-            name=group.name,
-            skills=[spelling.get(skill_key(s), s) for s in group.skills],
-        )
-        for group in draft.skills
-        if group.skills
-    ]
+    # Map skills with canonical profile spelling, strictly stripping any unowned/duplicate skills
+    skills: list[SkillGroup] = []
+    seen_skill_keys: set[str] = set()
+    for group in draft.skills:
+        clean_group_skills: list[str] = []
+        for s in group.skills:
+            k = skill_key(s)
+            if not k or k in seen_skill_keys:
+                continue
+            if spelling and k not in spelling:
+                continue
+            seen_skill_keys.add(k)
+            clean_group_skills.append(spelling.get(k, s))
+        if clean_group_skills:
+            skills.append(SkillGroup(name=group.name, skills=clean_group_skills))
 
-    # Materialize experience newest-first
+    # Materialize experience newest-first (preserve every canonical job even if draft omitted it)
     materialized_exp: list[ExperienceEntry] = []
     for orig in profile.experience:
         chosen = chosen_exp.get(orig.id)
         if chosen is None:
+            fallback_hl = list(
+                orig.highlights_en
+                if (draft.language == "en" and orig.highlights_en)
+                else orig.highlights
+            )
+            materialized_exp.append(orig.model_copy(update={"highlights": fallback_hl}))
             continue
+        clean_hl = [h.strip() for h in chosen.highlights if h.strip()]
         materialized_exp.append(
             orig.model_copy(
                 update={
-                    "highlights": chosen.highlights,
-                    "location": chosen.location if chosen.location else orig.location,
+                    "highlights": clean_hl,
+                    "location": chosen.location if (chosen.location and orig.location) else orig.location,
                 }
             )
         )
     materialized_exp = _sort_newest_first(materialized_exp)
 
-    # Materialize projects in draft order
+    # Materialize projects in draft order (deduplicated by id)
     materialized_projects: list[ProjectEntry] = []
+    seen_proj_ids: set[str] = set()
     for p_item in draft.projects:
+        if p_item.id in seen_proj_ids:
+            continue
         orig_p = proj_by_id.get(p_item.id)
         if orig_p is None:
             continue
+        seen_proj_ids.add(p_item.id)
         desc = p_item.description
         if not desc:
             desc = (
@@ -299,7 +404,7 @@ def apply_tailored_cv(profile: CandidateProfile, draft: TailoredCvDraft) -> CvCo
             orig_p.model_copy(
                 update={
                     "description": desc,
-                    "highlights": p_item.highlights,
+                    "highlights": [h.strip() for h in p_item.highlights if h.strip()],
                 }
             )
         )
@@ -314,12 +419,17 @@ def apply_tailored_cv(profile: CandidateProfile, draft: TailoredCvDraft) -> CvCo
                 if draft.language == "en" and orig_ed.institution_en
                 else orig_ed.institution
             )
+            fallback_field = (
+                orig_ed.field_en or orig_ed.field
+                if draft.language == "en"
+                else orig_ed.field
+            )
             materialized_edu.append(
                 orig_ed.model_copy(
                     update={
                         "institution": inst,
                         "degree": tr.degree,
-                        "field": tr.field if tr.field is not None else orig_ed.field,
+                        "field": tr.field if (tr.field is not None and orig_ed.field) else fallback_field,
                     }
                 )
             )

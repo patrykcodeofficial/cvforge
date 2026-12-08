@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import math
@@ -113,11 +114,20 @@ class GeminiEmbeddingProvider:
             from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=self._api_key)
-            response = await client.aio.models.embed_content(
-                model=self._model,
-                contents=text,
-                config=types.EmbedContentConfig(output_dimensionality=self._dim),
+            client = genai.Client(
+                api_key=self._api_key,
+                http_options=types.HttpOptions(
+                    timeout=8000,
+                    retry_options=types.HttpRetryOptions(attempts=1),
+                ),
+            )
+            response = await asyncio.wait_for(
+                client.aio.models.embed_content(
+                    model=self._model,
+                    contents=text,
+                    config=types.EmbedContentConfig(output_dimensionality=self._dim),
+                ),
+                timeout=8.0,
             )
             if response.embeddings and response.embeddings[0].values:
                 return _l2_normalize(list(response.embeddings[0].values[: self._dim]))

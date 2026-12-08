@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-4-hydrogen"
     gemini_fallback_models: str = "gemini-3.8-flash,gemini-3.6-flash"
     gemini_embedding_model: str = "text-embedding-004"
+    gemini_timeout_seconds: float = 14.0
 
     embedding_dim: int = 64
     max_cv_attempts: int = 3
@@ -42,6 +43,7 @@ class Settings(BaseSettings):
     # Public deployment hardening (set 0 to disable in tests)
     rate_limit_per_minute: int = 10
     cv_run_retention_days: int = 30
+    trust_proxy_mode: Literal["envoy", "xff", "none"] = "envoy"
 
     @property
     def is_postgres(self) -> bool:

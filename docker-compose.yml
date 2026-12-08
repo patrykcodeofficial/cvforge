@@ -25,7 +25,8 @@ services:
       LLM_PROVIDER: ${LLM_PROVIDER:-local}
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-4-hydrogen}
+      GEMINI_FALLBACK_MODELS: ${GEMINI_FALLBACK_MODELS:-gemini-3.8-flash,gemini-3.6-flash}
       GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-text-embedding-004}
     ports:
       - "8000:8000"

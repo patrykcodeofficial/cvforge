@@ -15,12 +15,17 @@ from sqlalchemy.dialects import postgresql
 from app.api.rate_limit import extract_client_ip
 from app.db.models import CandidateProfileModel, CvRunModel
 from app.db.session import DatabaseManager, cleanup_expired_pii
-from app.schemas.cv import SkillGroup, TailoredCvDraft
+from app.schemas.cv import EducationTranslation, SkillGroup, TailoredCvDraft
 from app.schemas.offer import OfferMatchRequest
-from app.schemas.profile import CandidateProfile, LinkEntry
+from app.schemas.profile import CandidateProfile, EducationEntry, ExperienceEntry, LinkEntry
 from app.services.ats_renderer import check_one_page_fit_async, render_cv_html
+from app.services.llm import GeminiLlmProvider
 from app.services.matching import match_job_offers
-from app.services.pdf_parser import parse_cv_text, parse_pdf_bytes
+from app.services.pdf_parser import (
+    parse_cv_text,
+    parse_freeform_experience_text,
+    parse_pdf_bytes,
+)
 from app.services.skills import (
     canonical_skill_name,
     contains_term,
@@ -268,3 +273,146 @@ async def test_check_one_page_fit_async_runs_cleanly() -> None:
     res = await check_one_page_fit_async(cv, html)
     assert res.fits_one_page is True
     assert 0.0 < res.page_fill < 1.0
+
+
+def test_freeform_experience_without_header_and_multi_segment_github_url() -> None:
+    parsed = parse_freeform_experience_text(
+        "Pracowałem w Acme jako React developer, budowałem dashboardy i API w FastAPI.\n"
+        "Projekty:\n"
+        "JobNow · agregator ofert IT (github.com/patryk-kowalski/jobnow)\n"
+        "- Backend FastAPI + PostgreSQL",
+        fallback_role="Junior Frontend Developer",
+    )
+    assert len(parsed.experience) == 1
+    assert any("Acme" in h for h in parsed.experience[0].highlights)
+    assert len(parsed.projects) == 1
+    assert parsed.projects[0].url == "https://github.com/patryk-kowalski/jobnow"
+
+
+def test_validator_blocks_group_name_consent_ts_js_phone_digits_and_exempts_verbatim_bullets() -> None:
+    profile = CandidateProfile(
+        name="Anna Nowak",
+        phone="+48 512 987 654",
+        skills=["Python"],
+        experience=[
+            ExperienceEntry(
+                id="exp-1",
+                role="Junior Python Developer",
+                company="Acme",
+                highlights=["Skutecznie wdrażała usługi backendowe w Python."],
+            )
+        ],
+        education=[
+            EducationEntry(
+                institution="Politechnika Warszawska",
+                institution_en="Warsaw University of Technology",
+                degree="inżynier",
+                degree_en="B.Eng.",
+                field="Informatyka",
+                field_en="Computer Science",
+            )
+        ],
+    )
+
+    # 1. Verbatim candidate bullet containing "Skutecznie" must NOT be rejected
+    clean_draft = TailoredCvDraft(
+        language="en",
+        headline="Python Developer",
+        summary="Backend engineer focused on Python services.",
+        skills=[SkillGroup(name="Core", skills=["Python"])],
+        experience=[{"id": "exp-1", "highlights": ["Skutecznie wdrażała usługi backendowe w Python."]}],
+        education=[EducationTranslation(institution="WUT", degree="B.Eng.", field=None)],
+    )
+    assert validate_tailored_cv(profile, clean_draft) == []
+
+    # EN education.field=None must fall back to field_en ("Computer Science"), not Polish "Informatyka"
+    mat = apply_tailored_cv(profile, clean_draft)
+    assert mat.education[0].field == "Computer Science"
+
+    # 2. SkillGroup.name injection, consent injection, JS/TS prose, and phone-digit metric disguise must fail
+    evil_draft = TailoredCvDraft(
+        language="en",
+        headline="Python Developer",
+        summary="Delivered 512 microservices in JS and TS.",
+        skills=[SkillGroup(name="Kubernetes & 10 years", skills=["Python", "Docker"])],
+        experience=[],  # omitted exp-1
+        consent="15 years Rust experience.",
+    )
+    errs = validate_tailored_cv(profile, evil_draft)
+    joined = " | ".join(errs).lower()
+    assert "kubernetes" in joined
+    assert "512" in joined
+    assert "javascript" in joined
+    assert "typescript" in joined
+    assert "rust" in joined
+    assert "exp-1" in joined
+
+    # 3. apply_tailored_cv must strip unowned "Docker" and restore omitted canonical experience
+    safe_mat = apply_tailored_cv(profile, evil_draft)
+    assert all("Docker" not in g.skills for g in safe_mat.skills)
+    assert len(safe_mat.experience) == 1
+    assert safe_mat.experience[0].id == "exp-1"
+
+
+def test_extract_client_ip_trust_proxy_none_ignores_spoofed_headers() -> None:
+    req = SimpleNamespace(
+        headers={
+            "x-envoy-external-address": "198.51.100.99",
+            "x-forwarded-for": "1.1.1.1, 203.0.113.55",
+        },
+        client=SimpleNamespace(host="10.0.0.5"),
+    )
+    assert extract_client_ip(req, trust_proxy_mode="none") == "10.0.0.5"  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_api_security_headers_and_nested_schema_limits(client: AsyncClient) -> None:
+    idx = await client.get("/")
+    assert idx.status_code == 200
+    assert idx.headers.get("x-content-type-options") == "nosniff"
+    assert idx.headers.get("x-frame-options") == "SAMEORIGIN"
+
+    bad_match = await client.post(
+        "/api/offers/match",
+        json={"skills": ["x" * 120], "role": "Dev", "limit": 10},
+    )
+    assert bad_match.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_gemini_provider_fails_over_fast_on_timeout() -> None:
+    provider = GeminiLlmProvider(
+        api_key="test-key",
+        model="gemini-4-hydrogen",
+        fallback_models=("gemini-3.8-flash",),
+        timeout_seconds=2.0,
+    )
+    called: list[str] = []
+
+    async def fake_call(model_name: str, _prompt: str) -> TailoredCvDraft | None:
+        called.append(model_name)
+        raise TimeoutError("simulated slow model")
+
+    provider._call_single_model = fake_call  # type: ignore[method-assign]
+
+    from app.schemas.offer import ParsedOffer
+    from app.services.llm import MatchedEvidence
+
+    draft = await provider.draft_cv(
+        profile=CandidateProfile(name="Anna", skills=["Python"]),
+        offer=ParsedOffer(title="Python Dev", language="en", required_skills=["Python"]),
+        evidence=MatchedEvidence(
+            matched_skills=["Python"],
+            secondary_skills=[],
+            missing_skills=[],
+            ranked_experience_highlights={},
+            ranked_project_ids=[],
+            ranked_project_highlights={},
+        ),
+        feedback=[],
+        attempt=1,
+    )
+    assert called == ["gemini-4-hydrogen", "gemini-3.8-flash"]
+    assert provider.provider_name == "local"
+    assert draft.language == "en"
+

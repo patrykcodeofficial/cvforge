@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
+
+MatchSkillStr = Annotated[str, StringConstraints(max_length=64)]
 
 OfferLanguage = Literal["pl", "en"]
 
@@ -25,7 +27,7 @@ class JobOfferOut(BaseModel):
 
 
 class OfferMatchRequest(BaseModel):
-    skills: list[str] = Field(default_factory=list, max_length=60)
+    skills: list[MatchSkillStr] = Field(default_factory=list, max_length=80)
     role: str = Field(default="", max_length=200)
     summary: str = Field(default="", max_length=4000)
     limit: int = Field(default=10, ge=1, le=50)

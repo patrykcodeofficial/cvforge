@@ -10,6 +10,10 @@ on:
         required: false
         default: "150"
 
+concurrency:
+  group: sync-job-offers
+  cancel-in-progress: false
+
 jobs:
   sync:
     runs-on: ubuntu-latest

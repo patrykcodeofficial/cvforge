@@ -25,7 +25,12 @@ COPY alembic ./alembic
 COPY alembic.ini ./
 COPY evals ./evals
 
-RUN pip install --upgrade pip && pip install ".[gemini,pdf]"
+RUN pip install --upgrade pip && pip install ".[gemini,pdf]" \
+    && useradd --create-home --shell /usr/sbin/nologin appuser \
+    && mkdir -p /app/data \
+    && chown -R appuser:appuser /app
+
+USER appuser
 
 EXPOSE 8000
 

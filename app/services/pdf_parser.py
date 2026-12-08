@@ -23,11 +23,17 @@ _PHONE_RE = re.compile(
     r"(?:(?<!\d)\+\d{1,3}[\s-]?(?:\d[\s-]?){8,11}(?!\d)|"
     r"(?<!\d)\d{3}[\s-]\d{3}[\s-]\d{3}(?!\d))"
 )
-_URL_RE = re.compile(r"(?:https?://)?(?:www\.)?(?:github\.com|linkedin\.com/in)/[A-Za-z0-9_.-]+/?", re.IGNORECASE)
+_URL_RE = re.compile(
+    r"(?:https?://)?(?:www\.)?(?:github\.com|linkedin\.com/in)/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*/?",
+    re.IGNORECASE,
+)
 _DATE_RANGE_RE = re.compile(
     r"((?:\d{2}\.\d{4}|\d{4}-\d{2}|\d{4})\s*[–—-]\s*(?:\d{2}\.\d{4}|\d{4}-\d{2}|\d{4}|obecnie|present))",
     re.IGNORECASE,
 )
+
+MAX_PDF_PAGES = 20
+MAX_PDF_TEXT_CHARS = 60_000
 
 _ROLE_KEYWORDS = (
     "developer",
@@ -80,59 +86,71 @@ def _infer_name_from_filename(filename: str) -> str:
     return "Kandydat"
 
 
-def parse_cv_text(text: str, file_name: str = "uploaded.pdf") -> CandidateProfile:
+def parse_cv_text(
+    text: str,
+    file_name: str = "uploaded.pdf",
+    *,
+    assume_experience_body: bool = False,
+    fallback_role: str = "",
+) -> CandidateProfile:
     """Parse extracted plain CV text into a structured CandidateProfile."""
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    bounded_text = (text or "")[:MAX_PDF_TEXT_CHARS]
+    lines = [line.strip() for line in bounded_text.splitlines() if line.strip()]
 
-    email_match = _EMAIL_RE.search(text)
+    email_match = _EMAIL_RE.search(bounded_text)
     email = email_match.group(0) if email_match else ""
 
-    phone_match = _PHONE_RE.search(text)
+    phone_match = _PHONE_RE.search(bounded_text)
     phone = phone_match.group(0).strip() if phone_match else None
 
     # Extract GitHub / LinkedIn links
     links: list[LinkEntry] = []
     seen_urls: set[str] = set()
-    for match in _URL_RE.finditer(text):
+    for match in _URL_RE.finditer(bounded_text):
         raw = match.group(0).rstrip("/")
         full = raw if raw.startswith("http") else f"https://{raw}"
         if full.lower() not in seen_urls:
             seen_urls.add(full.lower())
             label = "GitHub" if "github.com" in full.lower() else "LinkedIn"
-            links.append(LinkEntry(label=label, url=full))
+            links.append(LinkEntry(label=label, url=full[:300]))
 
-    # Candidate name: usually first non-empty line without @ or digits and 2-4 words
     name = ""
     name_line_idx = -1
-    for idx, line in enumerate(lines[:6]):
-        if "@" in line or "http" in line.lower() or _detect_section_header(line):
-            continue
-        words = line.split()
-        if 2 <= len(words) <= 4 and not any(ch.isdigit() for ch in line) and len(line) <= 48:
-            name = line
-            name_line_idx = idx
-            break
-    if not name:
+    role = fallback_role.strip()
+    location: str | None = None
+
+    if not assume_experience_body:
+        # Candidate name: usually first non-empty line without @ or digits and 2-4 words
+        for idx, line in enumerate(lines[:6]):
+            if "@" in line or "http" in line.lower() or _detect_section_header(line):
+                continue
+            words = line.split()
+            if 2 <= len(words) <= 4 and not any(ch.isdigit() for ch in line) and len(line) <= 48:
+                name = line
+                name_line_idx = idx
+                break
+        if not name:
+            name = _infer_name_from_filename(file_name)
+
+        # Candidate role: look in header lines right after name
+        if not role:
+            for line in lines[max(0, name_line_idx + 1) : name_line_idx + 5]:
+                if "@" in line or "http" in line.lower() or _detect_section_header(line):
+                    continue
+                if any(kw in line.lower() for kw in _ROLE_KEYWORDS) and len(line) <= 90:
+                    role = line.split("·")[0].strip()
+                    break
+
+        # Detect location from top header lines
+        for city in ("Warszawa", "Warsaw", "Kraków", "Krakow", "Wrocław", "Wroclaw", "Gdańsk", "Gdansk", "Poznań", "Poznan", "Katowice", "Łódź", "Lodz"):
+            if re.search(rf"\b{re.escape(city)}\b", "\n".join(lines[:8]), flags=re.IGNORECASE):
+                location = city
+                break
+    else:
         name = _infer_name_from_filename(file_name)
 
-    # Candidate role: look in header lines right after name
-    role = ""
-    for line in lines[max(0, name_line_idx + 1) : name_line_idx + 5]:
-        if "@" in line or "http" in line.lower() or _detect_section_header(line):
-            continue
-        if any(kw in line.lower() for kw in _ROLE_KEYWORDS) and len(line) <= 90:
-            role = line.split("·")[0].strip()
-            break
-
-    # Detect location from top header lines
-    location: str | None = None
-    for city in ("Warszawa", "Warsaw", "Kraków", "Krakow", "Wrocław", "Wroclaw", "Gdańsk", "Gdansk", "Poznań", "Poznan", "Katowice", "Łódź", "Lodz"):
-        if re.search(rf"\b{re.escape(city)}\b", "\n".join(lines[:8]), flags=re.IGNORECASE):
-            location = city
-            break
-
-    # Extract canonical IT skills across entire PDF
-    skills = extract_skills_from_text(text)
+    # Extract canonical IT skills across entire text
+    skills = extract_skills_from_text(bounded_text)
 
     # Split lines into logical sections
     buckets: dict[str, list[str]] = {
@@ -143,8 +161,9 @@ def parse_cv_text(text: str, file_name: str = "uploaded.pdf") -> CandidateProfil
         "languages": [],
         "skills": [],
     }
-    current_sec: str | None = None
-    for line in lines[max(0, name_line_idx + 1) :]:
+    current_sec: str | None = "experience" if assume_experience_body else None
+    body_lines = lines if assume_experience_body else lines[max(0, name_line_idx + 1) :]
+    for line in body_lines:
         header = _detect_section_header(line)
         if header is not None:
             current_sec = header
@@ -166,7 +185,9 @@ def parse_cv_text(text: str, file_name: str = "uploaded.pdf") -> CandidateProfil
 
         date_m = _DATE_RANGE_RE.search(line)
         clean_header = _DATE_RANGE_RE.sub("", line).strip(" ()·-|—–")
-        looks_like_header = date_m is not None or (len(clean_header) <= 96 and ("·" in line or "|" in line or "—" in line or cur_exp is None))
+        looks_like_header = date_m is not None or (
+            len(clean_header) <= 96 and ("·" in line or "|" in line or "—" in line)
+        )
         if looks_like_header and clean_header:
             parts = re.split(r"\s*[·|—]\s*", clean_header, maxsplit=1)
             entry_role = parts[0].strip()
@@ -180,15 +201,22 @@ def parse_cv_text(text: str, file_name: str = "uploaded.pdf") -> CandidateProfil
             dates_str = date_m.group(1).strip() if date_m else None
             cur_exp = ExperienceEntry(
                 id=f"exp-{len(experience) + 1}",
-                role=entry_role,
-                company=company,
-                location=entry_loc,
+                role=entry_role[:160],
+                company=company[:140],
+                location=entry_loc[:120] if entry_loc else None,
                 dates_display=dates_str,
                 highlights=[],
             )
             experience.append(cur_exp)
-        elif cur_exp is not None:
-            cur_exp.highlights.append(line)
+        else:
+            if cur_exp is None:
+                cur_exp = ExperienceEntry(
+                    id=f"exp-{len(experience) + 1}",
+                    role=(role or "Software Developer")[:160],
+                )
+                experience.append(cur_exp)
+            if len(cur_exp.highlights) < 15:
+                cur_exp.highlights.append(line[:400])
 
     # Parse project entries
     projects: list[ProjectEntry] = []
@@ -287,8 +315,23 @@ def parse_cv_text(text: str, file_name: str = "uploaded.pdf") -> CandidateProfil
     )
 
 
+def parse_freeform_experience_text(
+    raw_text: str,
+    *,
+    fallback_role: str = "",
+    file_name: str = "manual.txt",
+) -> CandidateProfile:
+    """Parse freeform manual-form experience/projects text without dropping headerless lines."""
+    return parse_cv_text(
+        raw_text,
+        file_name=file_name,
+        assume_experience_body=True,
+        fallback_role=fallback_role,
+    )
+
+
 def parse_pdf_bytes(pdf_bytes: bytes, file_name: str = "uploaded.pdf") -> CandidateProfile:
-    """Extract text from real PDF bytes via pypdf and return a CandidateProfile."""
+    """Extract text from real PDF bytes via pypdf (bounded pages & chars) into CandidateProfile."""
     if not pdf_bytes or not pdf_bytes.lstrip().startswith(b"%PDF"):
         raise ValueError("Uploaded file is not a valid PDF document.")
 
@@ -297,10 +340,16 @@ def parse_pdf_bytes(pdf_bytes: bytes, file_name: str = "uploaded.pdf") -> Candid
         if reader.is_encrypted:
             raise ValueError("PDF file is password-protected and cannot be read.")
         extracted_pages: list[str] = []
-        for page in reader.pages:
+        total_chars = 0
+        for page in reader.pages[:MAX_PDF_PAGES]:
             page_text = page.extract_text() or ""
             if page_text.strip():
-                extracted_pages.append(page_text)
+                remaining = MAX_PDF_TEXT_CHARS - total_chars
+                if remaining <= 0:
+                    break
+                sliced = page_text[:remaining]
+                extracted_pages.append(sliced)
+                total_chars += len(sliced)
     except ValueError:
         raise
     except (PyPdfError, OSError, KeyError, IndexError, TypeError) as exc:

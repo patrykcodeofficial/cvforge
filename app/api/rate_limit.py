@@ -64,21 +64,25 @@ def get_rate_limiter() -> SlidingWindowRateLimiter:
     return _rate_limiter
 
 
-def extract_client_ip(request: Request) -> str:
-    """Resolve real client IP behind Azure Container Apps Envoy / reverse proxy headers.
+def extract_client_ip(request: Request, trust_proxy_mode: str = "envoy") -> str:
+    """Resolve client IP respecting the configured edge proxy trust mode.
 
-    Prefers `X-Envoy-External-Address` (set by Azure Container Apps ingress), then falls back
-    to the rightmost hop of `X-Forwarded-For` (appended by the trusted edge proxy, preventing
-    leftmost-header spoofing), and finally `request.client.host`.
+    - `envoy` (Azure Container Apps default): prefer `X-Envoy-External-Address`, then rightmost
+      `X-Forwarded-For` hop, then `request.client.host`.
+    - `xff`: trust rightmost `X-Forwarded-For` hop, then `request.client.host`.
+    - `none`: ignore all proxy headers and use `request.client.host` directly.
     """
-    envoy_ip = (request.headers.get("x-envoy-external-address") or "").strip()
-    if envoy_ip:
-        return envoy_ip
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        hops = [part.strip() for part in forwarded.split(",") if part.strip()]
-        if hops:
-            return hops[-1]
+    mode = (trust_proxy_mode or "envoy").lower()
+    if mode == "envoy":
+        envoy_ip = (request.headers.get("x-envoy-external-address") or "").strip()
+        if envoy_ip:
+            return envoy_ip
+    if mode in ("envoy", "xff"):
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            hops = [part.strip() for part in forwarded.split(",") if part.strip()]
+            if hops:
+                return hops[-1]
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
@@ -93,7 +97,7 @@ async def rate_limit_dependency(
     if limit <= 0:
         return
 
-    client_ip = extract_client_ip(request)
+    client_ip = extract_client_ip(request, settings.trust_proxy_mode)
     allowed, retry_after = _rate_limiter.check(f"heavy:{client_ip}", limit)
     if not allowed:
         raise HTTPException(
@@ -113,7 +117,7 @@ async def match_rate_limit_dependency(
         return
 
     match_limit = max(30, base_limit * 4)
-    client_ip = extract_client_ip(request)
+    client_ip = extract_client_ip(request, settings.trust_proxy_mode)
     allowed, retry_after = _rate_limiter.check(f"match:{client_ip}", match_limit)
     if not allowed:
         raise HTTPException(

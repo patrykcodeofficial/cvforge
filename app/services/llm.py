@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
@@ -269,6 +270,7 @@ class GeminiLlmProvider:
         api_key: str,
         model: str = "gemini-4-hydrogen",
         fallback_models: Sequence[str] = ("gemini-3.8-flash", "gemini-3.6-flash"),
+        timeout_seconds: float = 14.0,
     ) -> None:
         self._api_key = api_key
         chain: list[str] = []
@@ -277,6 +279,7 @@ class GeminiLlmProvider:
             if clean and clean not in chain:
                 chain.append(clean)
         self._models: list[str] = chain or [model]
+        self._timeout_seconds: float = max(2.0, float(timeout_seconds))
         self._last_provider: str = f"gemini:{self._models[0]}"
         self._fallback = LocalTemplateLlmProvider()
 
@@ -292,16 +295,27 @@ class GeminiLlmProvider:
         from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=self._api_key)
+        timeout_ms = int(self._timeout_seconds * 1000)
+        # Disable SDK-level 5x exponential retry so 429/503 fails over immediately to the next model
+        client = genai.Client(
+            api_key=self._api_key,
+            http_options=types.HttpOptions(
+                timeout=timeout_ms,
+                retry_options=types.HttpRetryOptions(attempts=1),
+            ),
+        )
         try:
-            response = await client.aio.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    temperature=0.2,
-                    response_mime_type="application/json",
-                    response_schema=TailoredCvDraft,
+            response = await asyncio.wait_for(
+                client.aio.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        temperature=0.2,
+                        response_mime_type="application/json",
+                        response_schema=TailoredCvDraft,
+                    ),
                 ),
+                timeout=self._timeout_seconds,
             )
             if response.parsed is not None:
                 return TailoredCvDraft.model_validate(response.parsed)
@@ -360,7 +374,7 @@ class GeminiLlmProvider:
                 f"{joined}\n"
             )
 
-        profile_json = json.dumps(profile.model_dump(exclude_none=True), ensure_ascii=False)
+        profile_json = json.dumps(profile.model_dump(exclude_none=True), ensure_ascii=False)[:12000]
         offer_json = json.dumps(
             {
                 "title": offer.title,
@@ -399,5 +413,6 @@ def get_llm_provider(settings: Settings | None = None) -> LlmProvider:
             api_key=cfg.gemini_api_key,
             model=chain[0],
             fallback_models=chain[1:],
+            timeout_seconds=cfg.gemini_timeout_seconds,
         )
     return LocalTemplateLlmProvider()

@@ -17,7 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import JobOfferModel
 from app.db.seed import SEED_SLUGS
 from app.services.embeddings import EmbeddingProvider, LocalHashEmbeddingProvider
-from app.services.skills import canonical_skill_name, detect_language, extract_skills_from_text
+from app.services.skills import (
+    canonical_skill_name,
+    detect_language,
+    extract_skills_from_text,
+    is_noise_keyword,
+)
 
 DEFAULT_SITEMAP_URL = "https://czyjesteldorado.pl/sitemap.xml"
 USER_AGENT = "cvforge-sync/0.1 (+https://github.com/patrykcodeofficial/cvforge)"
@@ -261,7 +266,7 @@ def _normalize_keywords(raw_keywords: list[str], fallback_text: str) -> list[str
     out: list[str] = []
     seen: set[str] = set()
     for kw in raw_keywords:
-        if not isinstance(kw, str) or not kw.strip():
+        if not isinstance(kw, str) or not kw.strip() or is_noise_keyword(kw):
             continue
         canon = canonical_skill_name(kw)
         key = canon.lower()
@@ -364,9 +369,22 @@ def parse_offer_page(html: str, entry: SitemapEntry) -> ParsedSyncedOffer:
     raise ValueError(f"No Next.js or JSON-LD offer data found on {entry.url}")
 
 
-async def _fetch_text(client: httpx.AsyncClient, url: str) -> str:
+async def _fetch_text(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    allowed_host: str | None = None,
+) -> str:
+    parsed_url = urlsplit(url)
+    if parsed_url.scheme not in ("http", "https"):
+        raise ValueError(f"Unsupported URL scheme: {parsed_url.scheme}")
+    if allowed_host and parsed_url.hostname and parsed_url.hostname.lower() != allowed_host.lower():
+        raise ValueError(f"Blocked cross-host sync URL: {parsed_url.hostname}")
     resp = await client.get(url, follow_redirects=True)
     resp.raise_for_status()
+    final_host = (urlsplit(str(resp.url)).hostname or "").lower()
+    if allowed_host and final_host and final_host != allowed_host.lower():
+        raise ValueError(f"Blocked cross-host redirect to: {final_host}")
     return resp.text
 
 
@@ -401,8 +419,10 @@ async def sync_eldorado_offers(
     expired_skipped = 0
     errors = 0
 
+    allowed_host = (urlsplit(sitemap_url).hostname or "").lower() or None
+
     try:
-        index_xml = await _fetch_text(http, sitemap_url)
+        index_xml = await _fetch_text(http, sitemap_url, allowed_host=allowed_host)
         job_sitemaps = parse_sitemap_index(index_xml)
         if not job_sitemaps:
             raise ValueError(f"No job sitemaps found in {sitemap_url}")
@@ -415,7 +435,7 @@ async def sync_eldorado_offers(
 
         by_id: dict[int, SitemapEntry] = {}
         for sm_url in job_sitemaps:
-            sm_xml = await _fetch_text(http, sm_url)
+            sm_xml = await _fetch_text(http, sm_url, allowed_host=allowed_host)
             for entry in parse_jobs_sitemap(sm_xml):
                 by_id[entry.id] = entry
 
@@ -445,7 +465,7 @@ async def sync_eldorado_offers(
                 if delay_seconds > 0:
                     await asyncio.sleep(delay_seconds)
                 try:
-                    page_html = await _fetch_text(http, entry.url)
+                    page_html = await _fetch_text(http, entry.url, allowed_host=allowed_host)
                 except Exception:
                     return (False, None, True)
                 try:
@@ -458,6 +478,7 @@ async def sync_eldorado_offers(
             batch = candidates[batch_start : batch_start + effective_batch_size]
             batch_results = await asyncio.gather(*(_fetch_and_parse(e) for e in batch))
 
+            batch_upserted = 0
             # Sequential DB & embedding writes for AsyncSession safety
             for was_fetched, parsed, had_error in batch_results:
                 if was_fetched:
@@ -514,9 +535,14 @@ async def sync_eldorado_offers(
                     existing_slugs.add(parsed.slug)
                     existing_urls.add(parsed.url)
                     upserted += 1
+                    batch_upserted += 1
                 except Exception:
                     errors += 1
                     continue
+
+            # Commit per batch so partial progress survives HTTP/proxy timeouts
+            if batch_upserted > 0:
+                await session.commit()
 
         # Safely prune vanished czyjesteldorado.pl offers only when a full healthy sitemap was scanned
         pruned_expired = 0

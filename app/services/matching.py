@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import math
 import re
+import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,6 +33,56 @@ RRF_K = 60.0
 MAX_MATCH_RESULTS = 50
 PG_CANDIDATE_POOL_PER_CHANNEL = 250
 PG_HNSW_EF_SEARCH = 300
+MATCH_CACHE_TTL_SECONDS = 60.0
+MATCH_CACHE_MAX_ENTRIES = 64
+
+# Bounded short-TTL LRU cache of lightweight Top-50 results (without descriptions)
+# Eliminates 5x repeat PostgreSQL scans during infinite scroll (pages 1..4 take ~20ms!)
+_PG_MATCH_CACHE: OrderedDict[tuple[Any, ...], tuple[float, int, list[OfferMatchItem]]] = OrderedDict()
+
+
+def clear_match_cache() -> None:
+    """Clear in-process Top-50 match cache (called after offer sync and in tests)."""
+    _PG_MATCH_CACHE.clear()
+
+
+def _make_match_cache_key(bind_id: int, request: OfferMatchRequest) -> tuple[Any, ...]:
+    norm_skills = tuple(sorted({skill_key(s) for s in request.skills if s.strip()}))
+    return (
+        bind_id,
+        request.role.strip().lower(),
+        norm_skills,
+        request.summary.strip().lower()[:600],
+    )
+
+
+def _get_cached_pg_match(
+    cache_key: tuple[Any, ...],
+) -> tuple[int, list[OfferMatchItem]] | None:
+    entry = _PG_MATCH_CACHE.get(cache_key)
+    if entry is None:
+        return None
+    expires_at, total_offers, items = entry
+    if time.monotonic() >= expires_at:
+        _PG_MATCH_CACHE.pop(cache_key, None)
+        return None
+    _PG_MATCH_CACHE.move_to_end(cache_key)
+    return total_offers, [item.model_copy(deep=True) for item in items]
+
+
+def _set_cached_pg_match(
+    cache_key: tuple[Any, ...],
+    total_offers: int,
+    items: list[OfferMatchItem],
+) -> None:
+    _PG_MATCH_CACHE[cache_key] = (
+        time.monotonic() + MATCH_CACHE_TTL_SECONDS,
+        total_offers,
+        [item.model_copy(deep=True) for item in items],
+    )
+    _PG_MATCH_CACHE.move_to_end(cache_key)
+    while len(_PG_MATCH_CACHE) > MATCH_CACHE_MAX_ENTRIES:
+        _PG_MATCH_CACHE.popitem(last=False)
 
 _LIGHTWEIGHT_OFFER_COLUMNS = (
     JobOfferModel.id,
@@ -410,6 +462,44 @@ async def match_job_offers(
     dialect_name = session.bind.dialect.name if session.bind is not None else "sqlite"
     effective_limit = min(request.limit, max(0, MAX_MATCH_RESULTS - request.offset))
 
+    # Fast path: serve paginated scroll pages (offset > 0 or repeat query) from 60s Top-50 cache
+    cache_key: tuple[Any, ...] | None = None
+    if dialect_name == "postgresql":
+        cache_key = _make_match_cache_key(id(session.bind), request)
+        cached = _get_cached_pg_match(cache_key)
+        if cached is not None:
+            cached_total_offers, cached_top_items = cached
+            if cached_total_offers == 0 or effective_limit <= 0:
+                return OfferMatchResponse(
+                    total_offers=cached_total_offers,
+                    offset=request.offset,
+                    limit=request.limit,
+                    max_results=MAX_MATCH_RESULTS,
+                    has_more=False,
+                    matches=[],
+                )
+            capped_total = min(MAX_MATCH_RESULTS, len(cached_top_items))
+            page_items = cached_top_items[request.offset : request.offset + effective_limit]
+            has_more = (request.offset + len(page_items)) < capped_total
+            if page_items:
+                page_ids = [item.offer.id for item in page_items]
+                desc_stmt = select(JobOfferModel.id, JobOfferModel.description).where(
+                    JobOfferModel.id.in_(page_ids)
+                )
+                desc_rows = (await session.execute(desc_stmt)).all()
+                desc_by_id = {int(row[0]): str(row[1] or "") for row in desc_rows}
+                for item in page_items:
+                    if item.offer.id in desc_by_id:
+                        item.offer.description = desc_by_id[item.offer.id]
+            return OfferMatchResponse(
+                total_offers=cached_total_offers,
+                offset=request.offset,
+                limit=request.limit,
+                max_results=MAX_MATCH_RESULTS,
+                has_more=has_more,
+                matches=page_items,
+            )
+
     # Build direct & implied user skill maps (implied skills are strictly for offer matching)
     direct_user_keys = {skill_key(s) for s in request.skills if s.strip()}
     expanded_user_keys = expand_implied_skills(request.skills)
@@ -452,18 +542,29 @@ async def match_job_offers(
                 if existing is None or sim > existing[1]:
                     candidates_by_id[cand.id] = (cand, sim)
 
-        skill_terms = (
-            _build_lexical_lookup_terms(request.skills, expanded_user_keys)
+        # Query direct user skills first so broad implied skills (SQL/JS/HTML) don't crowd out
+        # exact niche matches or scan >50% of the table; expand if direct pool is sparse (<60 rows)
+        direct_terms = (
+            _build_lexical_lookup_terms(request.skills, direct_user_keys)
             if direct_user_keys
             else []
         )
-        if skill_terms:
+        if direct_terms:
             stmt_lex = build_pg_lexical_candidate_stmt(
-                skill_terms=skill_terms,
+                skill_terms=direct_terms,
                 query_vec=query_vec if has_nonzero_query else None,
                 limit=PG_CANDIDATE_POOL_PER_CHANNEL,
             )
             _merge_rows(list((await session.execute(stmt_lex)).all()))
+
+            if len(candidates_by_id) < 60 and expanded_user_keys > direct_user_keys:
+                expanded_terms = _build_lexical_lookup_terms(request.skills, expanded_user_keys)
+                stmt_lex_exp = build_pg_lexical_candidate_stmt(
+                    skill_terms=expanded_terms,
+                    query_vec=query_vec if has_nonzero_query else None,
+                    limit=PG_CANDIDATE_POOL_PER_CHANNEL,
+                )
+                _merge_rows(list((await session.execute(stmt_lex_exp)).all()))
 
         if has_nonzero_query:
             stmt_vec = build_pg_vector_candidate_stmt(
@@ -472,7 +573,7 @@ async def match_job_offers(
             )
             _merge_rows(list((await session.execute(stmt_vec)).all()))
 
-        if not skill_terms and not has_nonzero_query:
+        if not direct_terms and not has_nonzero_query:
             stmt_fb = build_pg_fallback_candidate_stmt(limit=PG_CANDIDATE_POOL_PER_CHANNEL)
             _merge_rows(list((await session.execute(stmt_fb)).all()))
 
@@ -639,8 +740,14 @@ async def match_job_offers(
     )
 
     capped_total = min(MAX_MATCH_RESULTS, len(ranked_pairs))
-    page_pairs = ranked_pairs[request.offset : request.offset + effective_limit]
-    page_items = [pair[1] for pair in page_pairs]
+    top_items = [pair[1] for pair in ranked_pairs[:capped_total]]
+    if dialect_name == "postgresql" and cache_key is not None:
+        _set_cached_pg_match(cache_key, total_offers, top_items)
+
+    page_items = [
+        item.model_copy(deep=True)
+        for item in top_items[request.offset : request.offset + effective_limit]
+    ]
     has_more = (request.offset + len(page_items)) < capped_total
 
     # Stage 2b (PostgreSQL): Hydrate full descriptions ONLY for the <=10 returned page items

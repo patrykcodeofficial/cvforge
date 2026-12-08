@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
+import logging
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -18,7 +20,7 @@ from app.api.rate_limit import match_rate_limit_dependency, rate_limit_dependenc
 from app.config import Settings, get_settings
 from app.db.models import CandidateProfileModel, CvRunModel, JobOfferModel
 from app.db.seed import get_demo_profile
-from app.db.session import cleanup_expired_pii, get_db_session
+from app.db.session import cleanup_expired_pii, get_db_manager, get_db_session
 from app.graph.state import CvGraphState
 from app.graph.workflow import build_cv_graph
 from app.schemas.cv import CvContent, CvGenerateRequest, CvGenerateResponse
@@ -26,13 +28,19 @@ from app.schemas.offer import OfferMatchRequest, OfferMatchResponse
 from app.schemas.profile import CandidateProfile
 from app.services.embeddings import get_embedding_provider
 from app.services.llm import get_llm_provider
-from app.services.matching import match_job_offers
+from app.services.matching import clear_match_cache, match_job_offers
 from app.services.pdf_export import is_weasyprint_available, render_pdf_bytes_async
-from app.services.pdf_parser import parse_cv_text, parse_pdf_bytes
+from app.services.pdf_parser import parse_freeform_experience_text, parse_pdf_bytes
 from app.services.skills import slugify
 from app.services.sync import SyncResult, sync_eldorado_offers
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
+
+MAX_PDF_UPLOAD_BYTES = 10 * 1024 * 1024
+PDF_READ_CHUNK_BYTES = 64 * 1024
+SSE_HEARTBEAT_SECONDS = 6.0
+_SYNC_LOCK = asyncio.Lock()
 
 
 def _normalize_profile_input(profile: CandidateProfile) -> CandidateProfile:
@@ -43,12 +51,14 @@ def _normalize_profile_input(profile: CandidateProfile) -> CandidateProfile:
         and not profile.projects
         and not profile.education
     ):
-        parsed = parse_cv_text(
-            f"{profile.name}\n{profile.role}\n{profile.raw_experience_text}",
+        parsed = parse_freeform_experience_text(
+            profile.raw_experience_text,
+            fallback_role=profile.role,
             file_name=profile.file_name or "manual.txt",
         )
         return profile.model_copy(
             update={
+                "summary": profile.summary or parsed.summary,
                 "experience": parsed.experience,
                 "projects": parsed.projects,
                 "education": parsed.education or profile.education,
@@ -60,7 +70,6 @@ def _normalize_profile_input(profile: CandidateProfile) -> CandidateProfile:
 
 async def _prepare_initial_state(
     req: CvGenerateRequest,
-    session: AsyncSession,
     settings: Settings,
 ) -> CvGraphState:
     profile = _normalize_profile_input(req.profile)
@@ -71,7 +80,10 @@ async def _prepare_initial_state(
     language_hint: str | None = None
 
     if req.offer_id is not None:
-        offer_row = await session.get(JobOfferModel, req.offer_id)
+        # Short-lived session released BEFORE long-running LLM/WeasyPrint workflow
+        manager = get_db_manager()
+        async with manager.session_factory() as lookup_session:
+            offer_row = await lookup_session.get(JobOfferModel, req.offer_id)
         if offer_row is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -155,6 +167,17 @@ async def _persist_cv_run(
     return run_row
 
 
+async def _persist_cv_run_short_lived(
+    profile: CandidateProfile,
+    final_state: dict[str, Any],
+    latency_ms: int,
+) -> CvRunModel:
+    """Persist CV run using a fresh short-lived DB session after LLM/PDF work completes."""
+    manager = get_db_manager()
+    async with manager.session_factory() as session:
+        return await _persist_cv_run(session, profile, final_state, latency_ms)
+
+
 @router.get("/health")
 async def health_check(
     session: AsyncSession = Depends(get_db_session),
@@ -188,14 +211,22 @@ async def get_demo_candidate_profile() -> CandidateProfile:
 async def parse_uploaded_pdf(file: UploadFile = File(...)) -> CandidateProfile:
     """Extract candidate skills, experience, and contact info from an uploaded PDF via pypdf."""
     filename = file.filename or "uploaded.pdf"
-    content = await file.read()
-    if len(content) > 10 * 1024 * 1024:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail="PDF file exceeds 10 MB limit.",
-        )
+    chunks: list[bytes] = []
+    total_bytes = 0
+    while True:
+        chunk = await file.read(PDF_READ_CHUNK_BYTES)
+        if not chunk:
+            break
+        total_bytes += len(chunk)
+        if total_bytes > MAX_PDF_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="PDF file exceeds 10 MB limit.",
+            )
+        chunks.append(chunk)
+    content = b"".join(chunks)
     try:
-        return parse_pdf_bytes(content, file_name=filename)
+        return await asyncio.to_thread(parse_pdf_bytes, content, file_name=filename)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -238,16 +269,24 @@ async def run_offer_sync(
             detail="Invalid X-Sync-Token header.",
         )
 
-    result = await sync_eldorado_offers(
-        session=session,
-        embedder=get_embedding_provider(settings),
-        sitemap_url=settings.sync_sitemap_url,
-        max_pages=max_pages,
-        delay_seconds=settings.sync_delay_seconds,
-    )
-    if settings.cv_run_retention_days > 0:
-        await cleanup_expired_pii(session, settings.cv_run_retention_days)
-    return result
+    if _SYNC_LOCK.locked():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Offer sync is already running.",
+        )
+
+    async with _SYNC_LOCK:
+        result = await sync_eldorado_offers(
+            session=session,
+            embedder=get_embedding_provider(settings),
+            sitemap_url=settings.sync_sitemap_url,
+            max_pages=max_pages,
+            delay_seconds=settings.sync_delay_seconds,
+        )
+        clear_match_cache()
+        if settings.cv_run_retention_days > 0:
+            await cleanup_expired_pii(session, settings.cv_run_retention_days)
+        return result
 
 
 @router.post(
@@ -257,11 +296,10 @@ async def run_offer_sync(
 )
 async def generate_cv_sync(
     req: CvGenerateRequest,
-    session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> CvGenerateResponse:
     """Run the 4-node LangGraph CV workflow synchronously and persist the result."""
-    initial_state = await _prepare_initial_state(req, session, settings)
+    initial_state = await _prepare_initial_state(req, settings)
     graph = build_cv_graph(
         llm=get_llm_provider(settings),
         embedder=get_embedding_provider(settings),
@@ -271,7 +309,7 @@ async def generate_cv_sync(
     final_state: dict[str, Any] = await graph.ainvoke(initial_state)
     latency_ms = int((time.perf_counter() - started) * 1000)
 
-    run_row = await _persist_cv_run(session, initial_state["profile"], final_state, latency_ms)
+    run_row = await _persist_cv_run_short_lived(initial_state["profile"], final_state, latency_ms)
     materialized_cv: CvContent = final_state["materialized_cv"]
     errors = list(final_state.get("validation_errors") or [])
     fits = bool(final_state.get("fits_one_page", True))
@@ -301,11 +339,10 @@ def _format_sse(event: str, payload: dict[str, Any]) -> str:
 )
 async def generate_cv_stream(
     req: CvGenerateRequest,
-    session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> StreamingResponse:
     """Stream real-time Server-Sent Events (SSE) for each node in the LangGraph CV workflow."""
-    initial_state = await _prepare_initial_state(req, session, settings)
+    initial_state = await _prepare_initial_state(req, settings)
     graph = build_cv_graph(
         llm=get_llm_provider(settings),
         embedder=get_embedding_provider(settings),
@@ -316,28 +353,57 @@ async def generate_cv_stream(
         merged_state: dict[str, Any] = dict(initial_state)
 
         try:
-            async for chunk in graph.astream(initial_state, stream_mode="updates"):
-                for node_name, update in chunk.items():
-                    if isinstance(update, dict):
-                        merged_state.update(update)
-                    step_payload: dict[str, Any] = {
-                        "node": node_name,
-                        "status": "done",
-                        "attempt": int(merged_state.get("attempt", 1)),
-                    }
-                    if node_name == "parse_offer" and "parsed_offer" in merged_state:
-                        step_payload["language"] = merged_state["parsed_offer"].language
-                        step_payload["skillsCount"] = len(merged_state["parsed_offer"].required_skills)
-                    elif node_name == "match_evidence" and "matched_evidence" in merged_state:
-                        step_payload["matchedSkills"] = len(merged_state["matched_evidence"].matched_skills)
-                    elif node_name == "verify_and_fit":
-                        step_payload["fitsOnePage"] = bool(merged_state.get("fits_one_page", True))
-                        step_payload["violations"] = len(merged_state.get("validation_errors") or [])
+            stream_iter = graph.astream(initial_state, stream_mode="updates").__aiter__()
+            pending_next: asyncio.Task[Any] | None = None
+            try:
+                while True:
+                    if pending_next is None:
+                        pending_next = asyncio.create_task(stream_iter.__anext__())
+                    done, _ = await asyncio.wait({pending_next}, timeout=SSE_HEARTBEAT_SECONDS)
+                    if not done:
+                        yield ": ping\n\n"
+                        continue
+                    task = pending_next
+                    pending_next = None
+                    try:
+                        chunk = task.result()
+                    except StopAsyncIteration:
+                        break
 
-                    yield _format_sse("step", step_payload)
+                    for node_name, update in chunk.items():
+                        if isinstance(update, dict):
+                            merged_state.update(update)
+                        step_payload: dict[str, Any] = {
+                            "node": node_name,
+                            "status": "done",
+                            "attempt": int(merged_state.get("attempt", 1)),
+                        }
+                        if node_name == "parse_offer" and "parsed_offer" in merged_state:
+                            step_payload["language"] = merged_state["parsed_offer"].language
+                            step_payload["skillsCount"] = len(
+                                merged_state["parsed_offer"].required_skills
+                            )
+                        elif node_name == "match_evidence" and "matched_evidence" in merged_state:
+                            step_payload["matchedSkills"] = len(
+                                merged_state["matched_evidence"].matched_skills
+                            )
+                        elif node_name == "verify_and_fit":
+                            step_payload["fitsOnePage"] = bool(
+                                merged_state.get("fits_one_page", True)
+                            )
+                            step_payload["violations"] = len(
+                                merged_state.get("validation_errors") or []
+                            )
+
+                        yield _format_sse("step", step_payload)
+            finally:
+                if pending_next is not None and not pending_next.done():
+                    pending_next.cancel()
 
             latency_ms = int((time.perf_counter() - started) * 1000)
-            run_row = await _persist_cv_run(session, initial_state["profile"], merged_state, latency_ms)
+            run_row = await _persist_cv_run_short_lived(
+                initial_state["profile"], merged_state, latency_ms
+            )
 
             materialized_cv: CvContent = merged_state["materialized_cv"]
             errors = list(merged_state.get("validation_errors") or [])
@@ -357,8 +423,14 @@ async def generate_cv_stream(
                 "html": str(merged_state.get("rendered_html", "")),
             }
             yield _format_sse("complete", final_payload)
-        except Exception as exc:
-            yield _format_sse("error", {"detail": str(exc)})
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Unhandled error during CV SSE generation")
+            yield _format_sse(
+                "error",
+                {"detail": "Nie udało się wygenerować CV. Spróbuj ponownie za chwilę."},
+            )
 
     return StreamingResponse(
         event_stream(),

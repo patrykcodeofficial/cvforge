@@ -14,6 +14,7 @@ from app.db.seed import seed_offers_if_empty
 from app.db.session import DatabaseManager, set_db_manager
 from app.main import create_app
 from app.services.embeddings import LocalHashEmbeddingProvider
+from app.services.matching import clear_match_cache
 
 
 @pytest.fixture(autouse=True)
@@ -22,9 +23,11 @@ def _reset_test_settings(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]
     monkeypatch.delenv("SYNC_TOKEN", raising=False)
     get_settings.cache_clear()
     get_rate_limiter().clear()
+    clear_match_cache()
     yield
     get_settings.cache_clear()
     get_rate_limiter().clear()
+    clear_match_cache()
 
 
 @pytest.fixture

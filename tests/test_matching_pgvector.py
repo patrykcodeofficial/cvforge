@@ -221,8 +221,8 @@ async def test_match_job_offers_postgresql_path_handles_normal_null_and_nan_dist
         ),
     )
 
-    # 4 queries: COUNT(*), GIN Channel A, HNSW Channel B, deferred description fetch
-    assert len(fake_session.executed_sql) == 4
+    # Queries: COUNT(*), GIN direct Channel A (+ sparse implied fallback), HNSW Channel B, desc lookup
+    assert len(fake_session.executed_sql) in (4, 5)
     assert any("?|" in sql for sql in fake_session.executed_sql)
     assert any("embedding IS NOT NULL" in sql for sql in fake_session.executed_sql)
     assert resp.total_offers == 16052
@@ -296,6 +296,8 @@ async def test_pg_two_stage_pagination_and_top_50_cap() -> None:
 
     assert len(seen_ids) == 50
     assert all_pcts == sorted(all_pcts, reverse=True)
+    # Top-50 cache: Page 0 ran Stage 1 (4-5 SQL queries), pages 1..4 ran only 1 description lookup each!
+    assert len(fake_session.executed_sql) <= 9
 
     # Partial final slice clamped to MAX_MATCH_RESULTS=50
     tail_resp = await match_job_offers(

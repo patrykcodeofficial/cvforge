@@ -567,6 +567,7 @@
       .cvf-split-right { background: #FFFFFF !important; padding: 0 !important; }
       .cvf-print-grid { display: block !important; }
       .cvf-print-container { max-width: none !important; margin: 0 !important; }
+      #rightStateResult { max-width: none !important; padding-bottom: 0 !important; }
       .cvf-a4-sheet {
         border: none !important;
         box-shadow: none !important;
@@ -883,6 +884,15 @@
               <p id="offersSummaryLine" class="text-xs cvf-muted px-1">10 dopasowanych ofert</p>
               <div id="offersList" class="space-y-2.5"></div>
               <div id="offersScrollSentinel" class="h-1" aria-hidden="true"></div>
+              <div id="offersLoadMoreWrap" class="hidden flex justify-center pt-1">
+                <button
+                  id="btnLoadMoreOffers"
+                  type="button"
+                  class="cvf-btn-secondary rounded-xl px-4 py-2 text-xs font-medium cursor-pointer"
+                >
+                  Załaduj więcej
+                </button>
+              </div>
               <p id="offersFooterStatus" class="hidden text-xs cvf-muted text-center pt-2 pb-4"></p>
             </div>
           </div>
@@ -974,6 +984,9 @@
               </button>
             </div>
           </div>
+
+          <!-- Quiet Verification Notice (shown only if CV needed extra manual check) -->
+          <div id="cvWarningBanner" class="cvf-no-print hidden rounded-xl px-4 py-2.5 bg-[#FCEEE3] border border-[#ECC4A8] text-xs text-[#6B3418]"></div>
 
           <!-- Strict Monochrome ATS Layout A Sheet -->
           <article id="cvA4Sheet" class="cvf-a4-sheet">
@@ -1080,6 +1093,7 @@
       const OFFERS_PAGE_SIZE = 10;
       const OFFERS_MAX_REQUESTS = 5;
       const OFFERS_MAX_RESULTS = 50;
+      const MAX_PROFILE_SKILLS = 80;
 
       /* ------------------------------------------------------------------
          2. Application State
@@ -1101,6 +1115,7 @@
         offersOffset: 0,
         offersHasMore: false,
         offersLoadingMore: false,
+        offersLoadFailed: false,
         offersTotalInDb: 0,
         offersMaxResults: OFFERS_MAX_RESULTS,
         offersRequestCount: 0,
@@ -1108,6 +1123,9 @@
         offersObserver: null,
         matchRequestSeq: 0,
         matchDebounceId: null,
+        matchAbortController: null,
+        profileLoadSeq: 0,
+        pdfDownloading: false,
         lastRunId: null,
         lastCvResult: null,
         activeStreamController: null,
@@ -1195,6 +1213,8 @@
         offersSummaryLine: document.getElementById('offersSummaryLine'),
         offersList: document.getElementById('offersList'),
         offersScrollSentinel: document.getElementById('offersScrollSentinel'),
+        offersLoadMoreWrap: document.getElementById('offersLoadMoreWrap'),
+        btnLoadMoreOffers: document.getElementById('btnLoadMoreOffers'),
         offersFooterStatus: document.getElementById('offersFooterStatus'),
 
         rightPanelCustom: document.getElementById('rightPanelCustom'),
@@ -1213,6 +1233,7 @@
         rightStateResult: document.getElementById('rightStateResult'),
         btnBackToOffers: document.getElementById('btnBackToOffers'),
         btnDownloadPdf: document.getElementById('btnDownloadPdf'),
+        cvWarningBanner: document.getElementById('cvWarningBanner'),
         cvPreviewName: document.getElementById('cvPreviewName'),
         cvPreviewHeadline: document.getElementById('cvPreviewHeadline'),
         cvPreviewContact: document.getElementById('cvPreviewContact'),
@@ -1305,6 +1326,16 @@
           els.toastBar.classList.add('opacity-0', 'translate-y-2', 'pointer-events-none');
           els.toastBar.classList.remove('opacity-100', 'translate-y-0');
         }, 3200);
+      }
+
+      function formatRateLimitMessage(res, fallbackMsg) {
+        if (res && res.status === 429) {
+          const retry = res.headers ? res.headers.get('retry-after') : null;
+          return retry
+            ? 'Zbyt wiele zapytań — spróbuj ponownie za ' + retry + ' s.'
+            : 'Zbyt wiele zapytań — odczekaj chwilę i spróbuj ponownie.';
+        }
+        return fallbackMsg;
       }
 
       function sleep(ms) {
@@ -1450,9 +1481,15 @@
         }
 
         if (state.offersLoadingMore) {
+          els.offersLoadMoreWrap.classList.add('hidden');
           els.offersFooterStatus.textContent = 'Ładowanie kolejnych ofert…';
           els.offersFooterStatus.classList.remove('hidden');
+        } else if (state.offersLoadFailed && state.offersHasMore) {
+          els.btnLoadMoreOffers.textContent = 'Spróbuj ponownie';
+          els.offersLoadMoreWrap.classList.remove('hidden');
+          els.offersFooterStatus.classList.add('hidden');
         } else if (!state.offersHasMore || state.offersRequestCount >= OFFERS_MAX_REQUESTS || loaded >= state.offersMaxResults) {
+          els.offersLoadMoreWrap.classList.add('hidden');
           if (total > state.offersMaxResults && loaded >= state.offersMaxResults) {
             els.offersFooterStatus.textContent =
               'Wyświetlono ' + formatCountPl(loaded) + ' najlepszych z ' + formatCountPl(total) + ' ofert';
@@ -1465,12 +1502,23 @@
             els.offersFooterStatus.classList.add('hidden');
           }
         } else {
+          els.btnLoadMoreOffers.textContent = 'Załaduj więcej';
+          els.offersLoadMoreWrap.classList.remove('hidden');
           els.offersFooterStatus.classList.add('hidden');
         }
       }
 
       async function fetchMatchedOffers(forceStagger) {
-        const activeSkills = getActiveSkills();
+        if (state.matchDebounceId) {
+          clearTimeout(state.matchDebounceId);
+          state.matchDebounceId = null;
+        }
+        if (state.matchAbortController) {
+          state.matchAbortController.abort();
+          state.matchAbortController = null;
+        }
+
+        const activeSkills = getActiveSkills().slice(0, MAX_PROFILE_SKILLS);
         teardownOffersObserver();
 
         if (activeSkills.length === 0) {
@@ -1481,16 +1529,21 @@
           state.offersOffset = 0;
           state.offersHasMore = false;
           state.offersLoadingMore = false;
+          state.offersLoadFailed = false;
           state.offersTotalInDb = 0;
           state.offersRequestCount = 0;
           state.offersQuerySnapshot = null;
           els.offersEmptyState.classList.remove('hidden');
           els.offersListWrap.classList.add('hidden');
+          els.offersLoadMoreWrap.classList.add('hidden');
           els.offersFooterStatus.classList.add('hidden');
           return;
         }
 
         const seq = ++state.matchRequestSeq;
+        const controller = new AbortController();
+        state.matchAbortController = controller;
+
         const matchSummary = (
           state.usingCustomExperienceText
             ? (state.profile.experienceText || '')
@@ -1505,12 +1558,14 @@
         state.offersOffset = 0;
         state.offersHasMore = false;
         state.offersLoadingMore = false;
+        state.offersLoadFailed = false;
         state.offersRequestCount = 0;
 
         try {
           const res = await fetch('/api/offers/match', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
             body: JSON.stringify({
               skills: snapshot.skills,
               role: snapshot.role,
@@ -1519,7 +1574,9 @@
               offset: 0
             })
           });
-          if (!res.ok) throw new Error('HTTP ' + res.status);
+          if (!res.ok) {
+            throw new Error(formatRateLimitMessage(res, 'Nie udało się pobrać dopasowanych ofert.'));
+          }
           const data = await res.json();
           if (seq !== state.matchRequestSeq) return;
 
@@ -1546,8 +1603,13 @@
           renderMatchedOffers(forceStagger);
           setupOffersObserver();
         } catch (err) {
+          if (err && err.name === 'AbortError') return;
           if (seq !== state.matchRequestSeq) return;
-          showToast('Nie udało się pobrać dopasowanych ofert.');
+          showToast(err.message || 'Nie udało się pobrać dopasowanych ofert.');
+        } finally {
+          if (state.matchAbortController === controller) {
+            state.matchAbortController = null;
+          }
         }
       }
 
@@ -1567,6 +1629,7 @@
         const nextOffset = state.offersOffset;
 
         state.offersLoadingMore = true;
+        state.offersLoadFailed = false;
         updateOffersSummaryAndFooter();
 
         try {
@@ -1581,7 +1644,9 @@
               offset: nextOffset
             })
           });
-          if (!res.ok) throw new Error('HTTP ' + res.status);
+          if (!res.ok) {
+            throw new Error(formatRateLimitMessage(res, 'Nie udało się wczytać kolejnych ofert.'));
+          }
           const data = await res.json();
           if (seq !== state.matchRequestSeq) return;
 
@@ -1613,14 +1678,15 @@
         } catch (err) {
           if (seq !== state.matchRequestSeq) return;
           state.offersLoadingMore = false;
-          state.offersHasMore = false;
+          state.offersLoadFailed = true;
           teardownOffersObserver();
           updateOffersSummaryAndFooter();
-          showToast('Nie udało się wczytać kolejnych ofert.');
+          showToast(err.message || 'Nie udało się wczytać kolejnych ofert.');
         }
       }
 
       async function loadDemoFromApi(keepCurrentRightMode, showProgressAnim) {
+        const loadSeq = ++state.profileLoadSeq;
         hideValidationAlert();
         if (showProgressAnim) {
           state.leftMode = 'pdf';
@@ -1636,16 +1702,19 @@
           const res = await fetch('/api/profile/demo');
           if (!res.ok) throw new Error('HTTP ' + res.status);
           const profile = await res.json();
+          if (loadSeq !== state.profileLoadSeq) return;
 
           if (showProgressAnim) {
             els.parsingPercent.textContent = '72%';
             els.parsingProgressBar.style.width = '72%';
             els.parsingStageText.textContent = 'Ekstrakcja umiejętności i doświadczenia…';
             await sleep(260);
+            if (loadSeq !== state.profileLoadSeq) return;
             els.parsingPercent.textContent = '100%';
             els.parsingProgressBar.style.width = '100%';
             els.parsingStageText.textContent = 'Dopasowywanie ofert…';
             await sleep(220);
+            if (loadSeq !== state.profileLoadSeq) return;
           }
 
           applyApiProfileToState(profile);
@@ -1655,6 +1724,7 @@
           renderOfferMeta();
           enterWorkspace({ keepCurrentRightMode: keepCurrentRightMode });
         } catch (err) {
+          if (loadSeq !== state.profileLoadSeq) return;
           state.pdfStage = 'empty';
           renderPdfSubstate();
           showToast('Błąd ładowania przykładowego profilu.');
@@ -1662,6 +1732,7 @@
       }
 
       async function uploadRealPdfToApi(file, keepCurrentRightMode) {
+        const loadSeq = ++state.profileLoadSeq;
         hideValidationAlert();
         state.leftMode = 'pdf';
         state.pdfStage = 'parsing';
@@ -1681,25 +1752,31 @@
             body: formData
           });
           await sleep(180);
+          if (loadSeq !== state.profileLoadSeq) return;
           els.parsingPercent.textContent = '64%';
           els.parsingProgressBar.style.width = '64%';
           els.parsingStageText.textContent = 'Ekstrakcja umiejętności i doświadczenia…';
 
           const res = await reqPromise;
+          if (loadSeq !== state.profileLoadSeq) return;
           if (!res.ok) {
-            let errMsg = 'Nie udało się odczytać pliku PDF.';
-            try {
-              const errData = await res.json();
-              if (errData && errData.detail) errMsg = errData.detail;
-            } catch (_) {}
+            let errMsg = formatRateLimitMessage(res, 'Nie udało się odczytać pliku PDF.');
+            if (res.status !== 429) {
+              try {
+                const errData = await res.json();
+                if (errData && errData.detail) errMsg = errData.detail;
+              } catch (_) {}
+            }
             throw new Error(errMsg);
           }
           const profile = await res.json();
+          if (loadSeq !== state.profileLoadSeq) return;
 
           els.parsingPercent.textContent = '100%';
           els.parsingProgressBar.style.width = '100%';
           els.parsingStageText.textContent = 'Dopasowywanie ofert…';
           await sleep(200);
+          if (loadSeq !== state.profileLoadSeq) return;
 
           applyApiProfileToState(profile);
           state.pdfStage = 'loaded';
@@ -1708,6 +1785,7 @@
           renderOfferMeta();
           enterWorkspace({ keepCurrentRightMode: keepCurrentRightMode });
         } catch (err) {
+          if (loadSeq !== state.profileLoadSeq) return;
           state.pdfStage = 'empty';
           renderPdfSubstate();
           showToast(err.message || 'Nie udało się przetworzyć pliku PDF.');
@@ -1906,7 +1984,7 @@
         updateOffersSummaryAndFooter();
       }
 
-      function onProfileSkillsChanged(forceStagger) {
+      function onProfileSkillsChanged(forceStagger, delayMs) {
         if (getActiveSkills().length > 0) {
           els.formHintBanner.classList.add('hidden');
         }
@@ -1914,8 +1992,9 @@
         if (state.appStage !== 'workspace') return;
         if (state.matchDebounceId) clearTimeout(state.matchDebounceId);
         state.matchDebounceId = setTimeout(function () {
+          state.matchDebounceId = null;
           fetchMatchedOffers(forceStagger);
-        }, 120);
+        }, typeof delayMs === 'number' ? delayMs : 160);
       }
 
       function renderOfferMeta() {
@@ -1929,7 +2008,8 @@
         els.offerMetaHint.classList.remove('hidden');
       }
 
-      function renderRightMode() {
+      function renderRightMode(options) {
+        const opts = options || {};
         const isOffers = state.rightMode === 'offers';
         els.tabRightOffers.setAttribute('aria-selected', String(isOffers));
         els.tabRightCustom.setAttribute('aria-selected', String(!isOffers));
@@ -1938,7 +2018,7 @@
         els.rightPanelOffers.classList.toggle('hidden', !isOffers);
         els.rightPanelCustom.classList.toggle('hidden', isOffers);
 
-        if (isOffers && state.appStage === 'workspace' && getActiveSkills().length > 0 && state.matchedOffers.length === 0) {
+        if (!opts.skipAutoMatch && isOffers && state.appStage === 'workspace' && getActiveSkills().length > 0 && state.matchedOffers.length === 0) {
           fetchMatchedOffers(false);
         }
       }
@@ -2146,7 +2226,7 @@
           state.rightStage = 'browse';
           state.rightMode = 'offers';
           renderRightStage();
-          renderRightMode();
+          renderRightMode({ skipAutoMatch: true });
           fetchMatchedOffers(true);
         } else if (state.rightStage === 'browse' && state.rightMode === 'offers') {
           fetchMatchedOffers(false);
@@ -2163,6 +2243,15 @@
       function resetToStart() {
         cancelActiveStream();
         teardownOffersObserver();
+        if (state.matchDebounceId) {
+          clearTimeout(state.matchDebounceId);
+          state.matchDebounceId = null;
+        }
+        if (state.matchAbortController) {
+          state.matchAbortController.abort();
+          state.matchAbortController = null;
+        }
+        state.profileLoadSeq += 1;
         state.matchRequestSeq += 1;
         state.uiTimeouts.forEach(function (id) { clearTimeout(id); });
         state.uiTimeouts = [];
@@ -2309,7 +2398,9 @@
           });
 
           if (!response.ok || !response.body) {
-            throw new Error('Błąd generowania CV (HTTP ' + response.status + ')');
+            throw new Error(
+              formatRateLimitMessage(response, 'Błąd generowania CV (HTTP ' + response.status + ')')
+            );
           }
 
           const reader = response.body.getReader();
@@ -2378,6 +2469,14 @@
           state.lastRunId = finalData.runId;
           state.lastCvResult = finalData.cv;
           renderCvFromApiResult(finalData.cv);
+          if (finalData.verified === false || finalData.fitsOnePage === false) {
+            els.cvWarningBanner.textContent = !finalData.fitsOnePage
+              ? 'CV może nieznacznie przekraczać 1 stronę A4 — sprawdź układ przed wysłaniem.'
+              : 'Sprawdź wygenerowaną treść CV przed pobraniem PDF.';
+            els.cvWarningBanner.classList.remove('hidden');
+          } else {
+            els.cvWarningBanner.classList.add('hidden');
+          }
           state.rightStage = 'result';
           renderRightStage();
         } catch (err) {
@@ -2474,7 +2573,7 @@
         state.profile.role = els.inputRole.value;
         updateFormActionLinks();
         if (state.appStage === 'workspace' && state.rightStage === 'browse' && getActiveSkills().length > 0) {
-          onProfileSkillsChanged(false);
+          onProfileSkillsChanged(false, 400);
         }
       });
 
@@ -2490,7 +2589,7 @@
       });
 
       function addSkillTag(raw) {
-        const cleaned = (raw || '').trim().replace(/,+$/, '').trim();
+        const cleaned = (raw || '').trim().replace(/,+$/, '').trim().slice(0, 64);
         if (!cleaned) return;
         const existingIdx = state.profile.skills.findIndex(function (s) {
           return normalizeText(s.name) === normalizeText(cleaned);
@@ -2498,6 +2597,10 @@
         if (existingIdx !== -1) {
           state.profile.skills[existingIdx].active = true;
         } else {
+          if (state.profile.skills.length >= MAX_PROFILE_SKILLS) {
+            showToast('Możesz dodać maksymalnie ' + MAX_PROFILE_SKILLS + ' umiejętności.');
+            return;
+          }
           state.profile.skills.push({ name: cleaned, active: true });
         }
         els.inputSkillNew.value = '';
@@ -2633,9 +2736,23 @@
         renderRightMode();
       });
 
+      els.btnLoadMoreOffers.addEventListener('click', function () {
+        fetchNextOffersPage().then(function () {
+          if (state.offersHasMore && !state.offersLoadFailed) {
+            setupOffersObserver();
+          }
+        });
+      });
+
       els.btnDownloadPdf.addEventListener('click', async function () {
-        const slug = slugifyHandle(state.profile.name || 'cv');
+        if (state.pdfDownloading) return;
+        const cvName = (state.lastCvResult && state.lastCvResult.basics && state.lastCvResult.basics.name) ||
+          state.profile.name || 'cv';
+        const slug = slugifyHandle(cvName);
         if (state.lastRunId) {
+          state.pdfDownloading = true;
+          els.btnDownloadPdf.disabled = true;
+          els.btnDownloadPdf.classList.add('opacity-60');
           try {
             const res = await fetch('/api/cv/' + encodeURIComponent(state.lastRunId) + '/pdf');
             if (res.ok && (res.headers.get('content-type') || '').indexOf('application/pdf') !== -1) {
@@ -2651,8 +2768,20 @@
               showToast('Pobrano CV_' + slug + '_A4.pdf');
               return;
             }
+            if (res.status === 429) {
+              showToast(formatRateLimitMessage(res, 'Zbyt wiele prób pobrania PDF.'));
+              return;
+            }
+            if (res.status !== 501) {
+              showToast('Nie udało się wygenerować PDF (HTTP ' + res.status + ').');
+              return;
+            }
           } catch (_) {
-            // Fall through to clean browser A4 print fallback
+            // Fall through to browser A4 print fallback on network error
+          } finally {
+            state.pdfDownloading = false;
+            els.btnDownloadPdf.disabled = false;
+            els.btnDownloadPdf.classList.remove('opacity-60');
           }
         }
         showToast('Przygotowano CV_' + slug + '_A4.pdf — otwieranie okna wydruku…');

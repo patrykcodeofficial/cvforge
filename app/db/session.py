@@ -91,12 +91,24 @@ def build_engine(database_url: str) -> AsyncEngine:
     """Construct an async SQLAlchemy engine for PostgreSQL (Neon/local) or SQLite."""
     normalized_url, connect_args = normalize_database_url(database_url)
     _ensure_sqlite_dir(normalized_url)
-    return create_async_engine(
-        normalized_url,
-        echo=False,
-        pool_pre_ping=True,
-        connect_args=connect_args,
-    )
+    engine_kwargs: dict[str, Any] = {
+        "echo": False,
+        "pool_pre_ping": True,
+        "connect_args": connect_args,
+    }
+    if normalized_url.startswith("postgresql+asyncpg://"):
+        connect_args.setdefault("timeout", 10.0)
+        connect_args.setdefault("command_timeout", 30.0)
+        if "-pooler." in normalized_url:
+            connect_args.setdefault("statement_cache_size", 0)
+        engine_kwargs.update(
+            {
+                "pool_size": 5,
+                "max_overflow": 5,
+                "pool_recycle": 240,
+            }
+        )
+    return create_async_engine(normalized_url, **engine_kwargs)
 
 
 async def ensure_postgres_keywords_jsonb(conn: AsyncConnection) -> None:

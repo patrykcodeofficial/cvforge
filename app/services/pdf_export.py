@@ -9,8 +9,15 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from typing import Any
 
-PDF_RENDER_SEMAPHORE = asyncio.Semaphore(2)
+# Serialize WeasyPrint renders on 0.25 vCPU / 0.5 GiB containers to prevent OOM spikes
+PDF_RENDER_SEMAPHORE = asyncio.Semaphore(1)
+
+
+def _deny_external_url_fetcher(url: str, **_kwargs: Any) -> dict[str, Any]:
+    """Block all external HTTP/file resource fetches during WeasyPrint rendering (SSRF/LFI guard)."""
+    raise ValueError(f"External resource fetching is disabled for PDF rendering: {url}")
 
 
 @dataclass(frozen=True)
@@ -34,7 +41,7 @@ def render_pdf_bytes(html: str) -> bytes | None:
     try:
         import weasyprint
 
-        doc = weasyprint.HTML(string=html).render()
+        doc = weasyprint.HTML(string=html, url_fetcher=_deny_external_url_fetcher).render()
         return doc.write_pdf()
     except (ImportError, OSError):
         return None
@@ -51,7 +58,7 @@ def measure_weasyprint_pages(html: str) -> PdfMeasurement:
     try:
         import weasyprint
 
-        doc = weasyprint.HTML(string=html).render()
+        doc = weasyprint.HTML(string=html, url_fetcher=_deny_external_url_fetcher).render()
         return PdfMeasurement(available=True, pages=len(doc.pages))
     except (ImportError, OSError):
         return PdfMeasurement(available=False, pages=None)

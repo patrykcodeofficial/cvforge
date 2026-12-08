@@ -394,7 +394,7 @@ async def test_api_rate_limit_enforced_per_ip(
 
 
 async def test_pdf_semaphore_concurrency_guard() -> None:
-    assert PDF_RENDER_SEMAPHORE._value == 2
+    assert PDF_RENDER_SEMAPHORE._value == 1
     # Should gracefully return bytes (if WeasyPrint installed) or None (bare Windows)
     result = await render_pdf_bytes_async("<html><body><h1>Test</h1></body></html>")
     assert result is None or isinstance(result, bytes)
