@@ -11,10 +11,11 @@ from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import JobOfferModel
+from app.db.seed import SEED_SLUGS
 from app.services.embeddings import EmbeddingProvider, LocalHashEmbeddingProvider
 from app.services.skills import canonical_skill_name, detect_language, extract_skills_from_text
 
@@ -481,7 +482,18 @@ async def sync_eldorado_offers(
                 errors += 1
                 continue
 
-        if upserted > 0:
+        # Once real offers exist, purge any initial demo seed offers so only real offers remain
+        real_offers_present = upserted > 0 or any(
+            slug not in SEED_SLUGS for slug in existing_slugs
+        )
+        purged_seeds = 0
+        if real_offers_present and SEED_SLUGS:
+            del_result = await session.execute(
+                delete(JobOfferModel).where(JobOfferModel.slug.in_(SEED_SLUGS))
+            )
+            purged_seeds = int(del_result.rowcount or 0)
+
+        if upserted > 0 or purged_seeds > 0:
             await session.commit()
 
         total_in_db = int(

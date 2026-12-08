@@ -217,8 +217,8 @@ async def test_sync_eldorado_offers_upserts_and_skips_seen_offline(db_manager: D
         assert result1.upserted == 2
         assert result1.expired_skipped == 1
         assert result1.errors == 0
-        # 16 seeded offers preserved + 2 synced offers added
-        assert result1.total_offers_in_db == 18
+        # Initial 16 demo seed offers are purged once real offers are synced -> only 2 real offers remain
+        assert result1.total_offers_in_db == 2
 
         # Verify stored vector embedding exists on synced offer
         synced = await session.scalar(
@@ -238,7 +238,7 @@ async def test_sync_eldorado_offers_upserts_and_skips_seen_offline(db_manager: D
         )
         assert result2.skipped_existing == 2
         assert result2.upserted == 0
-        assert result2.total_offers_in_db == 18
+        assert result2.total_offers_in_db == 2
 
 
 # ---------- 3. Protected POST /api/sync/run endpoint ----------

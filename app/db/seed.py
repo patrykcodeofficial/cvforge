@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import JobOfferModel
@@ -383,12 +383,23 @@ def get_demo_profile() -> CandidateProfile:
     )
 
 
+SEED_SLUGS: frozenset[str] = frozenset(str(item["slug"]) for item in SEED_OFFERS)
+
+
 async def seed_offers_if_empty(
     session: AsyncSession,
     embedder: EmbeddingProvider | None = None,
 ) -> int:
-    """Idempotently seed realistic IT job offers with computed vector embeddings."""
-    existing_slugs = set((await session.scalars(select(JobOfferModel.slug))).all())
+    """Seed sample IT offers only when the table is completely empty (local dev/tests).
+
+    Once real offers have been synced, restarting the app never re-inserts sample offers.
+    """
+    total_existing = int(
+        (await session.scalar(select(func.count()).select_from(JobOfferModel))) or 0
+    )
+    if total_existing > 0:
+        return 0
+    existing_slugs: set[str] = set()
     provider = embedder or LocalHashEmbeddingProvider()
     inserted = 0
 

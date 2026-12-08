@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "0 */6 * * *"
   workflow_dispatch:
+    inputs:
+      max_pages:
+        description: "Max new offers to fetch in this pass (1-100)"
+        required: false
+        default: "50"
 
 jobs:
   sync:
@@ -13,6 +18,7 @@ jobs:
         env:
           CVFORGE_URL: ${{ secrets.CVFORGE_URL }}
           SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          MAX_PAGES: ${{ inputs.max_pages || '50' }}
         run: |
           if [ -z "$CVFORGE_URL" ] || [ -z "$SYNC_TOKEN" ]; then
             echo "Skipping sync: set CVFORGE_URL and SYNC_TOKEN repository secrets to enable scheduled offer sync."
@@ -20,8 +26,8 @@ jobs:
           fi
 
           BASE_URL="${CVFORGE_URL%/}"
-          echo "Triggering offer sync at ${BASE_URL}/api/sync/run?max_pages=35"
-          curl -fsS --max-time 180 \
-            -X POST "${BASE_URL}/api/sync/run?max_pages=35" \
+          echo "Triggering offer sync at ${BASE_URL}/api/sync/run?max_pages=${MAX_PAGES}"
+          curl -fsS --max-time 240 \
+            -X POST "${BASE_URL}/api/sync/run?max_pages=${MAX_PAGES}" \
             -H "X-Sync-Token: ${SYNC_TOKEN}"
           echo ""
