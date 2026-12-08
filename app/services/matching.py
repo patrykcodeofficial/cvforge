@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,12 +52,17 @@ async def match_job_offers(
 
     # On PostgreSQL with pgvector, delegate vector cosine distance to pgvector `<=>` operator
     rows_with_semantic: list[tuple[JobOfferModel, float]] = []
-    if dialect_name == "postgresql" and query_vec:
+    has_nonzero_query = bool(query_vec) and any(v != 0.0 for v in query_vec)
+    if dialect_name == "postgresql" and has_nonzero_query:
         distance_expr = JobOfferModel.embedding.cosine_distance(query_vec).label("distance")
         stmt = select(JobOfferModel, distance_expr).order_by(distance_expr)
         result = await session.execute(stmt)
         for offer_row, dist in result.all():
-            sim = max(0.0, min(1.0, 1.0 - float(dist))) if dist is not None else 0.0
+            if dist is not None:
+                dist_f = float(dist)
+                sim = max(0.0, min(1.0, 1.0 - dist_f)) if math.isfinite(dist_f) else 0.0
+            else:
+                sim = 0.0
             rows_with_semantic.append((offer_row, sim))
     else:
         offers = list((await session.scalars(select(JobOfferModel))).all())

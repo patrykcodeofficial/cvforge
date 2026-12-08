@@ -116,10 +116,10 @@ async def _persist_cv_run(
 ) -> CvRunModel:
     profile_row = CandidateProfileModel(
         id=str(uuid.uuid4()),
-        name=profile.name,
-        email=profile.email,
-        location=profile.location,
-        role=profile.role,
+        name=(profile.name or "")[:160],
+        email=(profile.email or "")[:160],
+        location=profile.location[:120] if profile.location else None,
+        role=(profile.role or "")[:160],
         links=[lnk.model_dump() for lnk in profile.links],
         skills=list(profile.skills),
         experience=[e.model_dump() for e in profile.experience],
@@ -138,15 +138,15 @@ async def _persist_cv_run(
     run_row = CvRunModel(
         id=str(uuid.uuid4()),
         profile_id=profile_row.id,
-        offer_title=parsed_offer.title,
-        offer_company=parsed_offer.company,
+        offer_title=(parsed_offer.title or "")[:200],
+        offer_company=(parsed_offer.company or "")[:140],
         language=materialized_cv.language,
         status="verified" if verified else "warning",
         attempts=int(final_state.get("attempt", 1)),
         hallucination_violations=errors,
         fits_one_page=fits,
         latency_ms=latency_ms,
-        provider=str(final_state.get("provider", "local")),
+        provider=str(final_state.get("provider", "local"))[:40],
         cv_json=materialized_cv.model_dump(),
         rendered_html=str(final_state.get("rendered_html", "")),
     )

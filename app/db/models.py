@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -21,6 +21,23 @@ class EmbeddingVector(TypeDecorator[list[float]]):
 
     impl = JSON
     cache_ok = True
+
+    class Comparator(TypeDecorator.Comparator[list[float]]):
+        """Expose pgvector distance operators (`<=>`, `<->`, `<#>`, `<+>`) through TypeDecorator."""
+
+        def l2_distance(self, other: Any) -> Any:
+            return self.op("<->", return_type=Float)(other)
+
+        def max_inner_product(self, other: Any) -> Any:
+            return self.op("<#>", return_type=Float)(other)
+
+        def cosine_distance(self, other: Any) -> Any:
+            return self.op("<=>", return_type=Float)(other)
+
+        def l1_distance(self, other: Any) -> Any:
+            return self.op("<+>", return_type=Float)(other)
+
+    comparator_factory = Comparator
 
     def __init__(self, dim: int = DEFAULT_EMBEDDING_DIM) -> None:
         super().__init__()
@@ -39,6 +56,11 @@ class EmbeddingVector(TypeDecorator[list[float]]):
     def process_result_value(self, value: Any, dialect: Dialect) -> list[float] | None:
         if value is None:
             return None
+        if isinstance(value, str):
+            stripped = value.strip().strip("[]")
+            if not stripped:
+                return []
+            return [float(x) for x in stripped.split(",") if x.strip()]
         return [float(x) for x in value]
 
 
