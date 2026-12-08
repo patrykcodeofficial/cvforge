@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 
@@ -150,6 +152,172 @@ def skill_category(skill: str) -> str:
     """Return a clean group bucket for a skill."""
     key = skill_key(skill)
     return CANONICAL_TO_CATEGORY.get(key, "other")
+
+
+# Job-offer matching ONLY — NEVER import or apply in CV drafting or hallucination validation!
+IMPLIED_SKILLS: dict[str, tuple[str, ...]] = {
+    "postgresql": ("SQL",),
+    "pgvector": ("PostgreSQL", "SQL"),
+    "mysql": ("SQL",),
+    "sqlite": ("SQL",),
+    "sqlalchemy": ("SQL", "Python"),
+    "alembic": ("SQLAlchemy", "SQL", "Python"),
+    "typescript": ("JavaScript",),
+    "next.js": ("React", "JavaScript"),
+    "tailwind css": ("HTML/CSS",),
+    "fastapi": ("Python", "REST API"),
+    "django": ("Python",),
+    "flask": ("Python",),
+    "pytest": ("Python",),
+    "pandas": ("Python",),
+    "pytorch": ("Python",),
+    "scikit-learn": ("Python",),
+    "pydantic": ("Python",),
+    "langgraph": ("LangChain", "AI/LLM", "AI", "Python"),
+    "langchain": ("AI/LLM", "AI", "Python"),
+    "mcp": ("AI/LLM", "AI"),
+    "rag": ("AI/LLM", "AI"),
+    "openai api": ("AI/LLM", "AI"),
+    "gemini api": ("AI/LLM", "AI"),
+    "ai/llm": ("AI",),
+    "ai": ("AI/LLM",),
+    "react": ("JavaScript",),
+    "vue": ("JavaScript",),
+    "angular": ("JavaScript",),
+    "redux": ("React", "JavaScript"),
+    "zustand": ("React", "JavaScript"),
+    "node.js": ("JavaScript",),
+    "spring boot": ("Java",),
+    "express": ("Node.js", "JavaScript"),
+    "nestjs": ("Node.js", "JavaScript"),
+    "github actions": ("CI/CD",),
+    "gitlab ci": ("CI/CD",),
+}
+
+# Soft/methodology/HR noise keywords frequently mixed into real job-board tags
+NOISE_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "agile",
+        "scrum",
+        "kanban",
+        "jira",
+        "confluence",
+        "waterfall",
+        "itil",
+        "prince2",
+        "lean",
+        "safe",
+        "trello",
+        "asana",
+        "notion",
+        "slack",
+        "teams",
+        "ms teams",
+        "microsoft teams",
+        "english",
+        "angielski",
+        "jezyk angielski",
+        "english b2",
+        "english c1",
+        "english c2",
+        "angielski b2",
+        "angielski c1",
+        "polish",
+        "polski",
+        "jezyk polski",
+        "german",
+        "niemiecki",
+        "french",
+        "francuski",
+        "spanish",
+        "hiszpanski",
+        "b2b",
+        "uop",
+        "uz",
+        "umowa o prace",
+        "remote",
+        "zdalnie",
+        "praca zdalna",
+        "hybrid",
+        "hybryda",
+        "hybrydowo",
+        "onsite",
+        "on-site",
+        "stacjonarnie",
+        "full-time",
+        "full time",
+        "part-time",
+        "part time",
+        "pelny etat",
+        "communication",
+        "komunikacja",
+        "komunikatywnosc",
+        "teamwork",
+        "praca zespolowa",
+        "praca w zespole",
+        "problem solving",
+        "analytical thinking",
+        "leadership",
+        "mentoring",
+        "time management",
+        "creativity",
+        "proactivity",
+        "self-organization",
+        "ms office",
+        "microsoft office",
+        "excel",
+        "ms excel",
+        "powerpoint",
+        "word",
+        "office 365",
+        "microsoft 365",
+        "google workspace",
+    }
+)
+
+
+def is_noise_keyword(keyword: str) -> bool:
+    """Return True if a job-board keyword is non-technical HR/soft/process noise."""
+    folded = strip_diacritics(keyword or "").lower().strip()
+    if not folded:
+        return True
+    return folded in NOISE_KEYWORDS
+
+
+def expand_implied_skills(user_skills: Iterable[str]) -> set[str]:
+    """Expand canonical user skill keys with realistic implied fundamentals for job matching ONLY.
+
+    Example: PostgreSQL -> SQL, TypeScript -> JavaScript, FastAPI -> Python & REST API.
+    Must never be used for CV drafting or zero-hallucination validation.
+    """
+    expanded: set[str] = set()
+    queue: deque[str] = deque()
+
+    for raw in user_skills:
+        if not raw or not raw.strip():
+            continue
+        raw_folded = strip_diacritics(raw).lower().strip()
+        canon_key = skill_key(raw)
+        if canon_key and canon_key not in expanded:
+            expanded.add(canon_key)
+            queue.append(canon_key)
+        # Also trigger implications keyed on raw alias (e.g. "MySQL", "GitHub Actions")
+        if raw_folded and raw_folded != canon_key and raw_folded in IMPLIED_SKILLS:
+            for implied in IMPLIED_SKILLS[raw_folded]:
+                imp_key = skill_key(implied)
+                if imp_key and imp_key not in expanded:
+                    expanded.add(imp_key)
+                    queue.append(imp_key)
+
+    while queue:
+        current = queue.popleft()
+        for implied in IMPLIED_SKILLS.get(current, ()):
+            imp_key = skill_key(implied)
+            if imp_key and imp_key not in expanded:
+                expanded.add(imp_key)
+                queue.append(imp_key)
+
+    return expanded
 
 
 def contains_term(haystack: str, term: str) -> bool:

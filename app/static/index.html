@@ -1651,20 +1651,28 @@
             row.style.animationDelay = (idx * 70) + 'ms';
           }
 
-          const matchedPills = (item.matched_skills || []).slice(0, 3).map(function (s) {
+          const allMatched = item.matched_skills || [];
+          const allMissing = item.missing_skills || [];
+          const maxSkillPills = 5;
+          const maxMatchedPills = allMissing.length > 0 ? 4 : maxSkillPills;
+          const matchedPills = allMatched.slice(0, maxMatchedPills).map(function (s) {
             return { name: s, hit: true };
           });
-          const remainingSlots = Math.max(0, 4 - matchedPills.length);
-          const missingPills = (item.missing_skills || []).slice(0, remainingSlots).map(function (s) {
+          const remainingSlots = Math.max(0, maxSkillPills - matchedPills.length);
+          const missingPills = allMissing.slice(0, remainingSlots).map(function (s) {
             return { name: s, hit: false };
           });
           const displayPills = matchedPills.concat(missingPills);
+          const hiddenSkills = allMatched.slice(matchedPills.length).concat(allMissing.slice(missingPills.length));
           const pctClass = item.match_pct >= 60 ? 'cvf-match-high' : 'cvf-match-mid';
 
           const pillsHtml = displayPills.map(function (p) {
             return '<span class="' + (p.hit ? 'cvf-skill-hit' : 'cvf-skill-miss') +
               ' rounded-full px-2.5 py-0.5 text-xs font-medium">' + escapeHtml(p.name) + '</span>';
-          }).join('');
+          }).join('') + (hiddenSkills.length > 0
+            ? '<span class="cvf-skill-miss cvf-mono rounded-full px-2 py-0.5 text-xs font-medium" title="' +
+              escapeHtml(hiddenSkills.join(', ')) + '">+' + hiddenSkills.length + '</span>'
+            : '');
 
           row.innerHTML =
             '<div class="min-w-0">' +

@@ -241,6 +241,65 @@ async def test_sync_eldorado_offers_upserts_and_skips_seen_offline(db_manager: D
         assert result2.total_offers_in_db == 2
 
 
+async def test_sync_eldorado_offers_concurrent_batches_and_error_isolation(
+    db_manager: DatabaseManager,
+) -> None:
+    """Concurrent batched HTTP fetching + sequential AsyncSession upserts stay safe & deterministic."""
+    total_offers = 15
+    url_blocks: list[str] = []
+    routes: dict[str, str | int] = {
+        "https://czyjesteldorado.pl/sitemap.xml": SAMPLE_INDEX_XML,
+    }
+    for idx in range(total_offers):
+        offer_id = 910000 + idx
+        url = f"https://czyjesteldorado.pl/praca/{offer_id}-role-{idx}"
+        url_blocks.append(
+            f"<url><loc>{url}</loc><lastmod>2026-12-08T10:{idx:02d}:00Z</lastmod></url>"
+        )
+        if idx == 3:
+            routes[url] = _build_flight_html(offer_id, is_expired=True)
+        elif idx == 7:
+            routes[url] = 500
+        else:
+            routes[url] = _build_flight_html(offer_id)
+
+    routes["https://czyjesteldorado.pl/sitemap/jobs/1.xml"] = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        + "".join(url_blocks)
+        + "</urlset>"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        target = routes.get(str(request.url))
+        if isinstance(target, int):
+            return httpx.Response(target, text="upstream error")
+        if isinstance(target, str):
+            return httpx.Response(200, text=target)
+        return httpx.Response(404, text="not found")
+
+    transport = httpx.MockTransport(handler)
+    async with (
+        httpx.AsyncClient(transport=transport) as mock_http,
+        db_manager.session_factory() as session,
+    ):
+        res = await sync_eldorado_offers(
+            session=session,
+            embedder=LocalHashEmbeddingProvider(),
+            max_pages=20,
+            delay_seconds=0.0,
+            client=mock_http,
+            concurrency=4,
+            batch_size=5,
+        )
+        assert res.scanned_sitemap_entries == 15
+        assert res.fetched == 14
+        assert res.upserted == 13
+        assert res.expired_skipped == 1
+        assert res.errors == 1
+        assert res.total_offers_in_db == 13
+
+
 # ---------- 3. Protected POST /api/sync/run endpoint ----------
 
 
@@ -277,12 +336,18 @@ async def test_sync_endpoint_token_security(
     monkeypatch.setattr("app.api.routes.sync_eldorado_offers", fake_sync)
 
     resp_ok = await client.post(
-        "/api/sync/run?max_pages=20",
+        "/api/sync/run?max_pages=200",
         headers={"X-Sync-Token": "super-secret-sync-token"},
     )
     assert resp_ok.status_code == 200
     assert resp_ok.json()["upserted"] == 2
     assert resp_ok.json()["total_offers_in_db"] == 18
+
+    resp_too_many = await client.post(
+        "/api/sync/run?max_pages=301",
+        headers={"X-Sync-Token": "super-secret-sync-token"},
+    )
+    assert resp_too_many.status_code == 422
 
 
 # ---------- 4. Rate limiter & WeasyPrint concurrency guard ----------

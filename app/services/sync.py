@@ -372,19 +372,23 @@ async def sync_eldorado_offers(
     session: AsyncSession,
     embedder: EmbeddingProvider | None = None,
     sitemap_url: str = DEFAULT_SITEMAP_URL,
-    max_pages: int = 35,
-    delay_seconds: float = 0.25,
+    max_pages: int = 80,
+    delay_seconds: float = 0.15,
     client: httpx.AsyncClient | None = None,
+    concurrency: int = 4,
+    batch_size: int = 12,
 ) -> SyncResult:
     """Fetch newest unseen IT offers from czyjesteldorado.pl and upsert with embeddings.
 
-    Bounded to `max_pages` fetches per run so scheduled syncs finish well inside Azure
-    Container Apps HTTP timeouts and 0.5 GiB RAM limits.
+    Fetches & parses offer pages concurrently in polite bounded batches (`asyncio.Semaphore`),
+    then writes embeddings and DB upserts sequentially on `session` so SQLAlchemy AsyncSession
+    is never shared concurrently across tasks.
     """
     provider = embedder or LocalHashEmbeddingProvider()
     owns_client = client is None
     http = client or httpx.AsyncClient(
         timeout=httpx.Timeout(12.0, connect=6.0),
+        limits=httpx.Limits(max_connections=max(8, concurrency * 2), max_keepalive_connections=max(4, concurrency)),
         headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xml;q=0.9,*/*;q=0.8"},
     )
 
@@ -428,59 +432,84 @@ async def sync_eldorado_offers(
             if len(candidates) >= max_pages:
                 break
 
-        for idx, entry in enumerate(candidates):
-            if idx > 0 and delay_seconds > 0:
-                await asyncio.sleep(delay_seconds)
-            try:
-                page_html = await _fetch_text(http, entry.url)
-                fetched += 1
-                parsed = parse_offer_page(page_html, entry)
+        sem = asyncio.Semaphore(max(1, concurrency))
+        effective_batch_size = max(1, batch_size)
+
+        async def _fetch_and_parse(
+            entry: SitemapEntry,
+        ) -> tuple[bool, ParsedSyncedOffer | None, bool]:
+            """Fetch HTML and parse offer under semaphore (no DB access inside concurrent task)."""
+            async with sem:
+                if delay_seconds > 0:
+                    await asyncio.sleep(delay_seconds)
+                try:
+                    page_html = await _fetch_text(http, entry.url)
+                except Exception:
+                    return (False, None, True)
+                try:
+                    parsed = parse_offer_page(page_html, entry)
+                except Exception:
+                    return (True, None, True)
+                return (True, parsed, False)
+
+        for batch_start in range(0, len(candidates), effective_batch_size):
+            batch = candidates[batch_start : batch_start + effective_batch_size]
+            batch_results = await asyncio.gather(*(_fetch_and_parse(e) for e in batch))
+
+            # Sequential DB & embedding writes for AsyncSession safety
+            for was_fetched, parsed, had_error in batch_results:
+                if was_fetched:
+                    fetched += 1
+                if had_error or parsed is None:
+                    errors += 1
+                    continue
                 if parsed.is_expired:
                     expired_skipped += 1
                     continue
 
-                embed_text = (
-                    f"{parsed.title} {parsed.company} {parsed.seniority} "
-                    f"{' '.join(parsed.keywords)} {parsed.description[:1200]}"
-                )
-                vector = await provider.embed(embed_text)
-
-                existing_row = await session.scalar(
-                    select(JobOfferModel).where(JobOfferModel.slug == parsed.slug)
-                )
-                if existing_row is not None:
-                    existing_row.title = parsed.title
-                    existing_row.company = parsed.company
-                    existing_row.city = parsed.city
-                    existing_row.work_mode = parsed.work_mode
-                    existing_row.salary = parsed.salary
-                    existing_row.seniority = parsed.seniority
-                    existing_row.language = parsed.language
-                    existing_row.keywords = parsed.keywords
-                    existing_row.description = parsed.description
-                    existing_row.url = parsed.url
-                    existing_row.embedding = vector
-                else:
-                    session.add(
-                        JobOfferModel(
-                            slug=parsed.slug,
-                            title=parsed.title,
-                            company=parsed.company,
-                            city=parsed.city,
-                            work_mode=parsed.work_mode,
-                            salary=parsed.salary,
-                            seniority=parsed.seniority,
-                            language=parsed.language,
-                            keywords=parsed.keywords,
-                            description=parsed.description,
-                            url=parsed.url,
-                            embedding=vector,
-                        )
+                try:
+                    embed_text = (
+                        f"{parsed.title} {parsed.company} {parsed.seniority} "
+                        f"{' '.join(parsed.keywords)} {parsed.description[:1200]}"
                     )
-                upserted += 1
-            except Exception:
-                errors += 1
-                continue
+                    vector = await provider.embed(embed_text)
+
+                    existing_row = await session.scalar(
+                        select(JobOfferModel).where(JobOfferModel.slug == parsed.slug)
+                    )
+                    if existing_row is not None:
+                        existing_row.title = parsed.title
+                        existing_row.company = parsed.company
+                        existing_row.city = parsed.city
+                        existing_row.work_mode = parsed.work_mode
+                        existing_row.salary = parsed.salary
+                        existing_row.seniority = parsed.seniority
+                        existing_row.language = parsed.language
+                        existing_row.keywords = parsed.keywords
+                        existing_row.description = parsed.description
+                        existing_row.url = parsed.url
+                        existing_row.embedding = vector
+                    else:
+                        session.add(
+                            JobOfferModel(
+                                slug=parsed.slug,
+                                title=parsed.title,
+                                company=parsed.company,
+                                city=parsed.city,
+                                work_mode=parsed.work_mode,
+                                salary=parsed.salary,
+                                seniority=parsed.seniority,
+                                language=parsed.language,
+                                keywords=parsed.keywords,
+                                description=parsed.description,
+                                url=parsed.url,
+                                embedding=vector,
+                            )
+                        )
+                    upserted += 1
+                except Exception:
+                    errors += 1
+                    continue
 
         # Once real offers exist, purge any initial demo seed offers so only real offers remain
         real_offers_present = upserted > 0 or any(

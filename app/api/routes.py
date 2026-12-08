@@ -216,7 +216,7 @@ async def match_offers(
 
 @router.post("/api/sync/run", response_model=SyncResult)
 async def run_offer_sync(
-    max_pages: int = Query(default=35, ge=1, le=100),
+    max_pages: int = Query(default=80, ge=1, le=300),
     x_sync_token: str | None = Header(default=None, alias="X-Sync-Token"),
     session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),

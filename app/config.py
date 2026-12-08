@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     # Scheduled offer sync (czyjesteldorado.pl)
     sync_token: str | None = None
     sync_sitemap_url: str = "https://czyjesteldorado.pl/sitemap.xml"
-    sync_delay_seconds: float = 0.25
+    sync_delay_seconds: float = 0.15
 
     # Public deployment hardening (set 0 to disable in tests)
     rate_limit_per_minute: int = 10
