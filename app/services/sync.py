@@ -7,7 +7,7 @@ import json
 import re
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from pydantic import BaseModel
@@ -374,18 +374,23 @@ async def _fetch_text(
     url: str,
     *,
     allowed_host: str | None = None,
+    max_redirects: int = 5,
 ) -> str:
-    parsed_url = urlsplit(url)
-    if parsed_url.scheme not in ("http", "https"):
-        raise ValueError(f"Unsupported URL scheme: {parsed_url.scheme}")
-    if allowed_host and parsed_url.hostname and parsed_url.hostname.lower() != allowed_host.lower():
-        raise ValueError(f"Blocked cross-host sync URL: {parsed_url.hostname}")
-    resp = await client.get(url, follow_redirects=True)
-    resp.raise_for_status()
-    final_host = (urlsplit(str(resp.url)).hostname or "").lower()
-    if allowed_host and final_host and final_host != allowed_host.lower():
-        raise ValueError(f"Blocked cross-host redirect to: {final_host}")
-    return resp.text
+    current_url = url
+    for _ in range(max_redirects + 1):
+        parsed_url = urlsplit(current_url)
+        if parsed_url.scheme not in ("http", "https"):
+            raise ValueError(f"Unsupported URL scheme: {parsed_url.scheme}")
+        host = (parsed_url.hostname or "").lower()
+        if allowed_host and (not host or host != allowed_host.lower()):
+            raise ValueError(f"Blocked cross-host sync URL: {host or current_url}")
+        resp = await client.get(current_url, follow_redirects=False)
+        if resp.is_redirect and resp.headers.get("location"):
+            current_url = urljoin(current_url, resp.headers["location"])
+            continue
+        resp.raise_for_status()
+        return resp.text
+    raise ValueError(f"Too many redirects while fetching: {url}")
 
 
 async def sync_eldorado_offers(
@@ -432,6 +437,8 @@ async def sync_eldorado_offers(
             u for u in (await session.scalars(select(JobOfferModel.url))).all() if u
         )
         existing_slugs = set((await session.scalars(select(JobOfferModel.slug))).all())
+        # Release the read transaction before slow sitemap/offer HTTP fetches (Neon idle-in-tx safety)
+        await session.rollback()
 
         by_id: dict[int, SitemapEntry] = {}
         for sm_url in job_sitemaps:

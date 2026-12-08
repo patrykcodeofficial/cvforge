@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hmac
 import json
 import logging
@@ -63,6 +64,7 @@ def _normalize_profile_input(profile: CandidateProfile) -> CandidateProfile:
                 "projects": parsed.projects,
                 "education": parsed.education or profile.education,
                 "languages": parsed.languages or profile.languages,
+                "raw_experience_text": None,
             }
         )
     return profile
@@ -397,8 +399,15 @@ async def generate_cv_stream(
 
                         yield _format_sse("step", step_payload)
             finally:
-                if pending_next is not None and not pending_next.done():
-                    pending_next.cancel()
+                if pending_next is not None:
+                    if not pending_next.done():
+                        pending_next.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration, Exception):
+                        await pending_next
+                aclose = getattr(stream_iter, "aclose", None)
+                if callable(aclose):
+                    with contextlib.suppress(Exception):
+                        await aclose()
 
             latency_ms = int((time.perf_counter() - started) * 1000)
             run_row = await _persist_cv_run_short_lived(
@@ -472,14 +481,18 @@ async def get_cv_html(
 )
 async def get_cv_pdf(
     run_id: str,
-    session: AsyncSession = Depends(get_db_session),
 ) -> Response:
     """Return an A4 PDF via WeasyPrint when available, or HTTP 501 with print-fallback hint."""
-    run_row = await session.get(CvRunModel, run_id)
-    if run_row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="CV run not found.")
+    # Release DB connection BEFORE waiting on WeasyPrint Semaphore(1) / rendering
+    manager = get_db_manager()
+    async with manager.session_factory() as session:
+        run_row = await session.get(CvRunModel, run_id)
+        if run_row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="CV run not found.")
+        rendered_html = run_row.rendered_html
+        cv_json = run_row.cv_json
 
-    pdf_bytes = await render_pdf_bytes_async(run_row.rendered_html)
+    pdf_bytes = await render_pdf_bytes_async(rendered_html)
     if pdf_bytes is None:
         return JSONResponse(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
@@ -494,8 +507,8 @@ async def get_cv_pdf(
         )
 
     name = ""
-    if isinstance(run_row.cv_json, dict):
-        basics = run_row.cv_json.get("basics")
+    if isinstance(cv_json, dict):
+        basics = cv_json.get("basics")
         if isinstance(basics, dict):
             name = str(basics.get("name", ""))
     filename = f"CV_{slugify(name or 'cv')}_A4.pdf"

@@ -1413,24 +1413,24 @@
       }
 
       function buildApiProfilePayload() {
-        const activeSkills = getActiveSkills();
-        const name = state.profile.name.trim() || 'Kandydat';
+        const activeSkills = getActiveSkills().slice(0, MAX_PROFILE_SKILLS);
+        const name = (state.profile.name.trim() || 'Kandydat').slice(0, 160);
         return {
-          file_name: state.profile.fileName || null,
+          file_name: state.profile.fileName ? String(state.profile.fileName).slice(0, 200) : null,
           name: name,
-          email: (state.profile.email || '').trim(),
-          phone: state.profile.phone || null,
-          location: state.profile.location || null,
-          location_en: state.profile.location_en || null,
-          role: state.profile.role.trim() || 'Software Developer',
-          summary: state.usingCustomExperienceText ? '' : (state.profile.summary || ''),
-          links: Array.isArray(state.profile.links) ? state.profile.links : [],
+          email: (state.profile.email || '').trim().slice(0, 160),
+          phone: state.profile.phone ? String(state.profile.phone).slice(0, 40) : null,
+          location: state.profile.location ? String(state.profile.location).slice(0, 120) : null,
+          location_en: state.profile.location_en ? String(state.profile.location_en).slice(0, 120) : null,
+          role: (state.profile.role.trim() || 'Software Developer').slice(0, 160),
+          summary: state.usingCustomExperienceText ? '' : (state.profile.summary || '').slice(0, 3000),
+          links: Array.isArray(state.profile.links) ? state.profile.links.slice(0, 10) : [],
           skills: activeSkills,
-          experience: state.usingCustomExperienceText ? [] : state.profile.experience,
-          projects: state.usingCustomExperienceText ? [] : state.profile.projects,
-          education: state.usingCustomExperienceText ? [] : state.profile.education,
-          languages: state.usingCustomExperienceText ? [] : state.profile.languages,
-          raw_experience_text: state.usingCustomExperienceText ? state.profile.experienceText : null
+          experience: state.usingCustomExperienceText ? [] : state.profile.experience.slice(0, 25),
+          projects: state.usingCustomExperienceText ? [] : state.profile.projects.slice(0, 20),
+          education: state.usingCustomExperienceText ? [] : state.profile.education.slice(0, 10),
+          languages: state.usingCustomExperienceText ? [] : state.profile.languages.slice(0, 10),
+          raw_experience_text: state.usingCustomExperienceText ? (state.profile.experienceText || '').slice(0, 20000) : null
         };
       }
 
@@ -2382,10 +2382,11 @@
 
         setStepActive(stepOrder[0]);
 
+        const isPoolOffer = state.activeOfferSource === 'pool' && state.selectedPoolOffer;
         const payload = {
           profile: buildApiProfilePayload(),
-          offer_id: state.activeOfferSource === 'pool' && state.selectedPoolOffer ? state.selectedPoolOffer.id : null,
-          offer_text: state.activeOfferSource === 'custom' ? state.offerText : (state.selectedPoolOffer ? state.selectedPoolOffer.description : ''),
+          offer_id: isPoolOffer ? state.selectedPoolOffer.id : null,
+          offer_text: isPoolOffer ? '' : (state.offerText || '').slice(0, 20000),
           language: state.langMode
         };
 

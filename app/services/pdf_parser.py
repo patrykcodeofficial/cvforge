@@ -103,16 +103,18 @@ def parse_cv_text(
     phone_match = _PHONE_RE.search(bounded_text)
     phone = phone_match.group(0).strip() if phone_match else None
 
-    # Extract GitHub / LinkedIn links
+    # Extract GitHub / LinkedIn links (bounded to schema max_length=10)
     links: list[LinkEntry] = []
     seen_urls: set[str] = set()
     for match in _URL_RE.finditer(bounded_text):
+        if len(links) >= 10:
+            break
         raw = match.group(0).rstrip("/")
         full = raw if raw.startswith("http") else f"https://{raw}"
         if full.lower() not in seen_urls:
             seen_urls.add(full.lower())
             label = "GitHub" if "github.com" in full.lower() else "LinkedIn"
-            links.append(LinkEntry(label=label, url=full[:300]))
+            links.append(LinkEntry(label=label[:60], url=full[:300]))
 
     name = ""
     name_line_idx = -1
@@ -171,16 +173,24 @@ def parse_cv_text(
         if current_sec is not None:
             buckets[current_sec].append(line)
 
-    # Parse experience entries
+    # Parse experience entries (bounded to schema limits: max 25 entries, 15 highlights x 400 chars)
     experience: list[ExperienceEntry] = []
     cur_exp: ExperienceEntry | None = None
     for line in buckets["experience"]:
         if re.match(r"^[-•*▪]\s+", line):
-            bullet = re.sub(r"^[-•*▪]\s+", "", line).strip()
+            bullet = re.sub(r"^[-•*▪]\s+", "", line).strip()[:400]
+            if not bullet:
+                continue
             if cur_exp is None:
-                cur_exp = ExperienceEntry(id=f"exp-{len(experience) + 1}", role=role or "Software Developer")
+                if len(experience) >= 25:
+                    continue
+                cur_exp = ExperienceEntry(
+                    id=f"exp-{len(experience) + 1}",
+                    role=(role or "Software Developer")[:160],
+                )
                 experience.append(cur_exp)
-            cur_exp.highlights.append(bullet)
+            if len(cur_exp.highlights) < 15:
+                cur_exp.highlights.append(bullet)
             continue
 
         date_m = _DATE_RANGE_RE.search(line)
@@ -189,8 +199,10 @@ def parse_cv_text(
             len(clean_header) <= 96 and ("·" in line or "|" in line or "—" in line)
         )
         if looks_like_header and clean_header:
+            if len(experience) >= 25:
+                continue
             parts = re.split(r"\s*[·|—]\s*", clean_header, maxsplit=1)
-            entry_role = parts[0].strip()
+            entry_role = parts[0].strip()[:160] or (role or "Software Developer")[:160]
             company = ""
             entry_loc: str | None = None
             if len(parts) > 1:
@@ -198,10 +210,10 @@ def parse_cv_text(
                 company = sub[0]
                 if len(sub) > 1:
                     entry_loc = sub[1]
-            dates_str = date_m.group(1).strip() if date_m else None
+            dates_str = date_m.group(1).strip()[:60] if date_m else None
             cur_exp = ExperienceEntry(
                 id=f"exp-{len(experience) + 1}",
-                role=entry_role[:160],
+                role=entry_role,
                 company=company[:140],
                 location=entry_loc[:120] if entry_loc else None,
                 dates_display=dates_str,
@@ -210,6 +222,8 @@ def parse_cv_text(
             experience.append(cur_exp)
         else:
             if cur_exp is None:
+                if len(experience) >= 25:
+                    continue
                 cur_exp = ExperienceEntry(
                     id=f"exp-{len(experience) + 1}",
                     role=(role or "Software Developer")[:160],
@@ -218,56 +232,69 @@ def parse_cv_text(
             if len(cur_exp.highlights) < 15:
                 cur_exp.highlights.append(line[:400])
 
-    # Parse project entries
+    # Parse project entries (bounded to schema limits: max 20 entries, 15 highlights x 400 chars)
     projects: list[ProjectEntry] = []
     cur_proj: ProjectEntry | None = None
     for line in buckets["projects"]:
         if re.match(r"^[-•*▪]\s+", line):
-            bullet = re.sub(r"^[-•*▪]\s+", "", line).strip()
+            bullet = re.sub(r"^[-•*▪]\s+", "", line).strip()[:400]
+            if not bullet:
+                continue
             if cur_proj is None:
+                if len(projects) >= 20:
+                    continue
                 cur_proj = ProjectEntry(id=f"proj-{len(projects) + 1}", name="Projekt")
                 projects.append(cur_proj)
-            cur_proj.highlights.append(bullet)
+            if len(cur_proj.highlights) < 15:
+                cur_proj.highlights.append(bullet)
             continue
         url_m = _URL_RE.search(line)
         proj_url = None
         clean_line = line
         if url_m:
             raw_u = url_m.group(0).rstrip("/")
-            proj_url = raw_u if raw_u.startswith("http") else f"https://{raw_u}"
+            proj_url = (raw_u if raw_u.startswith("http") else f"https://{raw_u}")[:300]
             clean_line = line.replace(url_m.group(0), "").strip(" ()·-|—–")
-        looks_like_header = len(clean_line) <= 96 and ("·" in clean_line or "|" in clean_line or "—" in clean_line or cur_proj is None)
+        looks_like_header = len(clean_line) <= 96 and (
+            "·" in clean_line or "|" in clean_line or "—" in clean_line or cur_proj is None
+        )
         if looks_like_header and clean_line:
+            if len(projects) >= 20:
+                continue
             parts = re.split(r"\s*[·|—]\s*", clean_line, maxsplit=1)
+            proj_name = parts[0].strip()[:160] or "Projekt"
+            proj_desc = parts[1].strip()[:300] if len(parts) > 1 else ""
             cur_proj = ProjectEntry(
                 id=f"proj-{len(projects) + 1}",
-                name=parts[0].strip(),
-                description=parts[1].strip() if len(parts) > 1 else "",
+                name=proj_name,
+                description=proj_desc,
                 url=proj_url,
                 highlights=[],
             )
             projects.append(cur_proj)
-        elif cur_proj is not None:
-            cur_proj.highlights.append(line)
+        elif cur_proj is not None and len(cur_proj.highlights) < 15:
+            cur_proj.highlights.append(line[:400])
 
-    # Parse education entries
+    # Parse education entries (bounded to schema limits: max 10 entries)
     education: list[EducationEntry] = []
     for line in buckets["education"]:
+        if len(education) >= 10:
+            break
         clean = re.sub(r"^[-•*▪]\s+", "", line).strip()
         if not clean:
             continue
         date_m = _DATE_RANGE_RE.search(clean)
-        dates_str = date_m.group(1).strip() if date_m else None
+        dates_str = date_m.group(1).strip()[:60] if date_m else None
         without_dates = _DATE_RANGE_RE.sub("", clean).strip(" ()·-|—–")
         parts = re.split(r"\s*[·|—]\s*", without_dates, maxsplit=1)
-        inst = parts[0].strip()
+        inst = parts[0].strip()[:200]
         degree = ""
         field: str | None = None
         if len(parts) > 1:
             sub = [p.strip() for p in parts[1].split(",", maxsplit=1)]
-            degree = sub[0]
+            degree = sub[0][:120]
             if len(sub) > 1:
-                field = sub[1]
+                field = sub[1][:160] or None
         if inst:
             education.append(
                 EducationEntry(
@@ -278,40 +305,51 @@ def parse_cv_text(
                 )
             )
 
-    # Parse languages
+    # Parse languages (bounded to schema limits: max 10 entries, 64 chars each)
     languages: list[LanguageEntry] = []
     for line in buckets["languages"]:
+        if len(languages) >= 10:
+            break
         clean = re.sub(r"^[-•*▪]\s+", "", line).strip()
         for chunk in re.split(r"\s*[·|,]\s*", clean):
+            if len(languages) >= 10:
+                break
             chunk = chunk.strip()
             if not chunk:
                 continue
             m = re.match(r"^(.+?)\s*\(([^)]+)\)$", chunk)
             if m:
-                languages.append(LanguageEntry(name=m.group(1).strip(), level=m.group(2).strip()))
+                lname = m.group(1).strip()[:64]
+                llevel = m.group(2).strip()[:64]
+                if lname and llevel:
+                    languages.append(LanguageEntry(name=lname, level=llevel))
             else:
                 parts = chunk.split(None, 1)
                 if len(parts) == 2:
-                    languages.append(LanguageEntry(name=parts[0], level=parts[1]))
+                    lname = parts[0].strip()[:64]
+                    llevel = parts[1].strip()[:64]
+                    if lname and llevel:
+                        languages.append(LanguageEntry(name=lname, level=llevel))
 
-    summary = " ".join(buckets["summary"]).strip()
+    summary = " ".join(buckets["summary"]).strip()[:3000]
     if not role:
         role = f"Software Developer ({', '.join(skills[:2])})" if skills else "Software Developer"
 
+    bounded_skills = [s[:64] for s in skills[:80] if s and s.strip()]
     return CandidateProfile(
-        file_name=file_name,
-        name=name,
-        email=email,
-        phone=phone,
-        location=location,
-        role=role,
+        file_name=(file_name or "uploaded.pdf")[:200],
+        name=(name or "Kandydat")[:160],
+        email=email[:160],
+        phone=phone[:40] if phone else None,
+        location=location[:120] if location else None,
+        role=role[:160],
         summary=summary,
-        links=links,
-        skills=skills,
-        experience=experience,
-        projects=projects,
-        education=education,
-        languages=languages,
+        links=links[:10],
+        skills=bounded_skills,
+        experience=experience[:25],
+        projects=projects[:20],
+        education=education[:10],
+        languages=languages[:10],
     )
 
 

@@ -242,7 +242,8 @@ def make_verify_and_fit_node():
         max_attempts = int(state.get("max_attempts", 3))
         active_provider = str(state.get("provider", "local"))
 
-        violations = validate_tailored_cv(profile, draft)
+        expected_lang = state["parsed_offer"].language
+        violations = validate_tailored_cv(profile, draft, expected_language=expected_lang)
         materialized = apply_tailored_cv(profile, draft)
         rendered_html = render_cv_html(materialized)
         fit = await check_one_page_fit_async(materialized, rendered_html)
@@ -257,13 +258,17 @@ def make_verify_and_fit_node():
                 feedback=violations + ([fit.hint] if fit.hint else []),
                 attempt=max_attempts,
             )
-            safe_violations = validate_tailored_cv(profile, safe_draft)
+            safe_violations = validate_tailored_cv(
+                profile, safe_draft, expected_language=expected_lang
+            )
             safe_materialized = apply_tailored_cv(profile, safe_draft)
             safe_html = render_cv_html(safe_materialized)
             safe_fit = await check_one_page_fit_async(safe_materialized, safe_html)
-            if len(safe_violations) <= len(violations) and (
-                safe_fit.fits_one_page or not fit.fits_one_page
-            ):
+            prefer_safe = len(safe_violations) < len(violations) or (
+                len(safe_violations) == len(violations)
+                and (safe_fit.fits_one_page or not fit.fits_one_page)
+            )
+            if prefer_safe:
                 draft = safe_draft
                 violations = safe_violations
                 materialized = safe_materialized

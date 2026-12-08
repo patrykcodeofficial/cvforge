@@ -13,7 +13,7 @@ from app.schemas.profile import (
     LanguageEntry,
     ProjectEntry,
 )
-from app.services.skills import SKILL_CATALOG, contains_term, skill_key
+from app.services.skills import SKILL_CATALOG, contains_term, is_jest_tech_mention, skill_key
 
 MAX_SUMMARY_WORDS = 80
 
@@ -52,15 +52,19 @@ def _extract_catalog_skills_in_text(text: str) -> set[str]:
         for alias in entry.aliases:
             if alias == "go":
                 if re.search(
-                    r"(?:^|[^a-zA-Z0-9_+#.])Go(?!-to-market)(?:$|(?![a-zA-Z0-9_+#])(?!\.[a-zA-Z0-9]))",
+                    r"(?:^|[^\w+#.])Go(?!-to-market)(?:$|(?![\w+#])(?!\.\w))",
                     text,
                 ):
+                    found.add(skill_key(entry.canonical))
+                    break
+            elif alias == "jest":
+                if is_jest_tech_mention(text):
                     found.add(skill_key(entry.canonical))
                     break
             elif alias in ("ts", "js"):
                 upper = alias.upper()
                 if re.search(
-                    rf"(?:^|[^a-zA-Z0-9_+#.]){upper}(?:$|(?![a-zA-Z0-9_+#])(?!\.[a-zA-Z0-9]))",
+                    rf"(?:^|[^\w+#.]){upper}(?:$|(?![\w+#])(?!\.\w))",
                     text,
                 ):
                     found.add(skill_key(entry.canonical))
@@ -156,13 +160,23 @@ def _check_items(
                 )
 
 
-def validate_tailored_cv(profile: CandidateProfile, draft: TailoredCvDraft) -> list[str]:
+def validate_tailored_cv(
+    profile: CandidateProfile,
+    draft: TailoredCvDraft,
+    *,
+    expected_language: str | None = None,
+) -> list[str]:
     """Deterministically verify that `draft` contains zero hallucinations relative to `profile`.
 
     Returns an empty list when completely verified; otherwise returns concrete violation messages
     that are fed directly back into the LangGraph retry loop.
     """
     problems: list[str] = []
+
+    if expected_language and draft.language != expected_language:
+        problems.append(
+            f'language: draft language "{draft.language}" does not match target language "{expected_language}"'
+        )
 
     # 1. Every skill in draft.skills must exist in profile.skills (canonicalized) and be unique
     known_skills = {skill_key(s) for s in profile.skills if s.strip()}
@@ -353,7 +367,7 @@ def apply_tailored_cv(profile: CandidateProfile, draft: TailoredCvDraft) -> CvCo
             k = skill_key(s)
             if not k or k in seen_skill_keys:
                 continue
-            if spelling and k not in spelling:
+            if k not in spelling:
                 continue
             seen_skill_keys.add(k)
             clean_group_skills.append(spelling.get(k, s))

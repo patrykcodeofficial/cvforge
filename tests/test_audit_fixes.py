@@ -416,3 +416,89 @@ async def test_gemini_provider_fails_over_fast_on_timeout() -> None:
     assert provider.provider_name == "local"
     assert draft.language == "en"
 
+
+def test_polish_verb_jest_and_diacritics_do_not_false_positive_in_skills_or_validator() -> None:
+    pl_text = "Projekt jest napisany w Python i FastAPI. Jest to rozwiązanie dla gości (Gość)."
+    extracted = extract_skills_from_text(pl_text)
+    assert "Python" in extracted
+    assert "FastAPI" in extracted
+    assert "Jest" not in extracted
+    assert "Go" not in extracted
+
+    # Real capitalized Jest and Go mentions MUST still match
+    tech_text = "Testy jednostkowe w Jest oraz mikroserwisy w Go."
+    extracted_tech = extract_skills_from_text(tech_text)
+    assert "Jest" in extracted_tech
+    assert "Go" in extracted_tech
+
+    # Validator must accept Polish "jest" without flagging Jest, and enforce target language + empty skills
+    profile = CandidateProfile(name="Anna Nowak", skills=["Python", "FastAPI"])
+    pl_draft = TailoredCvDraft(
+        language="pl",
+        headline="Python Developer",
+        summary="Projekt jest oparty o Python i FastAPI.",
+        skills=[SkillGroup(name="Core", skills=["Python", "FastAPI"])],
+    )
+    assert validate_tailored_cv(profile, pl_draft, expected_language="pl") == []
+    lang_errs = validate_tailored_cv(profile, pl_draft, expected_language="en")
+    assert any("language" in e.lower() for e in lang_errs)
+
+    # apply_tailored_cv strips unowned skills even when profile.skills is empty
+    empty_profile = CandidateProfile(name="Anna Nowak", skills=[])
+    stripped_cv = apply_tailored_cv(empty_profile, pl_draft)
+    assert stripped_cv.skills == []
+
+
+def test_pdf_parser_enforces_all_schema_max_lengths_for_clean_roundtrip() -> None:
+    many_links = "\n".join(f"https://github.com/user{i}/repo-{i}" for i in range(15))
+    long_bullets = "\n".join(f"- {'Python FastAPI ' * 40} #{i}" for i in range(20))
+    long_summary = "Podsumowanie:\n" + ("Doświadczenie w Python i FastAPI. " * 140)
+    raw_cv = (
+        f"Anna Nowak\nPython Developer\n{many_links}\n"
+        f"{long_summary}\n"
+        f"Doświadczenie:\n"
+        f"Senior Dev · Acme (01.2022 - 01.2025)\n"
+        f"{long_bullets}\n"
+        f"Projekty:\n"
+        f"{'SuperProjekt' * 20} · {'Opis projektu ' * 30}\n"
+        f"{long_bullets}\n"
+        f"Edukacja:\n"
+        f"{'Politechnika ' * 25} · {'Inżynier ' * 20}, {'Informatyka ' * 20}\n"
+        f"Języki:\n"
+        f"Angielski ({'Bardzo zaawansowany C2 ' * 5})\n"
+    )
+    parsed = parse_cv_text(raw_cv, file_name="x" * 250 + ".pdf")
+    # Must round-trip through full Pydantic validation without 422
+    revalidated = CandidateProfile.model_validate(parsed.model_dump())
+    assert len(revalidated.links) <= 10
+    assert len(revalidated.summary) <= 3000
+    assert len(revalidated.experience[0].highlights) <= 15
+    assert all(len(h) <= 400 for h in revalidated.experience[0].highlights)
+    assert len(revalidated.projects[0].highlights) <= 15
+    assert all(len(h) <= 400 for h in revalidated.projects[0].highlights)
+
+
+@pytest.mark.asyncio
+async def test_sync_fetch_blocks_cross_host_redirect_before_following() -> None:
+    import httpx
+
+    from app.services.sync import _fetch_text
+
+    visited: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        visited.append(str(request.url))
+        if request.url.host == "czyjesteldorado.pl":
+            return httpx.Response(302, headers={"Location": "http://169.254.169.254/latest/meta-data/"})
+        return httpx.Response(200, text="should never be reached")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        with pytest.raises(ValueError, match="Blocked cross-host"):
+            await _fetch_text(
+                mock_client,
+                "https://czyjesteldorado.pl/sitemap.xml",
+                allowed_host="czyjesteldorado.pl",
+            )
+    assert visited == ["https://czyjesteldorado.pl/sitemap.xml"]
+
+

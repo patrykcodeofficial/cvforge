@@ -336,11 +336,29 @@ def expand_implied_skills(user_skills: Iterable[str]) -> set[str]:
     return expanded
 
 
-def contains_term(haystack: str, term: str) -> bool:
-    """Whole-token, tech-symbol-safe match that still matches before sentence-ending punctuation.
+_POLISH_JEST_AFTER_RE = re.compile(
+    r"^\s+(?:to|w|na|z|ze|do|dla|od|po|za|u|o|bardzo|tu|tutaj|tam|juz|już|"
+    r"tez|też|takze|także|rowniez|również|mile|jednym|jedną|jedna|częścią|czescia|"
+    r"opart\w*|napisan\w*|stworzon\w*|dostepn\w*|dostępn\w*|wymagan\w*|możliw\w*|mozliw\w*|"
+    r"idealn\w*|świetn\w*|swietn\w*|dobr\w*|kluczow\w*|ważn\w*|wazn\w*|gotow\w*)\b",
+    re.IGNORECASE,
+)
 
-    Prevents partial-word collisions ('Java' != 'JavaScript', 'js' != 'Next.js', 'net' != '.NET')
-    while matching tokens followed by sentence-ending periods ('Experience with Python.').
+
+def is_jest_tech_mention(text: str) -> bool:
+    """Match capitalized 'Jest' tech mentions while ignoring Polish verb 'jest' ('is')."""
+    for m in re.finditer(r"(?:^|[^\w+#.])Jest(?:$|(?![\w+#])(?!\.\w))", text):
+        tail = text[m.end() :]
+        if not _POLISH_JEST_AFTER_RE.match(tail):
+            return True
+    return False
+
+
+def contains_term(haystack: str, term: str) -> bool:
+    """Whole-token, Unicode- & tech-symbol-safe match that works before sentence-ending periods.
+
+    Prevents partial-word and diacritic collisions ('Java' != 'JavaScript', 'js' != 'Next.js',
+    'net' != '.NET', 'Go' != 'Gość') while matching tokens followed by periods ('... Python.').
     """
     if not haystack or not term:
         return False
@@ -348,8 +366,8 @@ def contains_term(haystack: str, term: str) -> bool:
     lower_term = term.lower().strip()
     if not lower_term:
         return False
-    left_boundary = r"(?:^|[^a-z0-9_+#])" if lower_term.startswith(".") else r"(?:^|[^a-z0-9_+#.])"
-    right_boundary = r"(?:$|(?![a-z0-9_+#])(?!\.[a-z0-9]))"
+    left_boundary = r"(?:^|[^\w+#])" if lower_term.startswith(".") else r"(?:^|[^\w+#.])"
+    right_boundary = r"(?:$|(?![\w+#])(?!\.\w))"
     pattern = left_boundary + re.escape(lower_term) + right_boundary
     return re.search(pattern, lower_hay, flags=re.IGNORECASE) is not None
 
@@ -360,20 +378,24 @@ def extract_skills_from_text(text: str, extra_candidates: list[str] | None = Non
     seen: set[str] = set()
 
     for entry in SKILL_CATALOG:
-        # Guard ultra-short aliases like "go", "ts", "js" against accidental prose words
+        # Guard ambiguous short/Polish words ("go", "jest", "ts", "js") in freeform prose
         matched = False
         for alias in entry.aliases:
             if alias == "go":
                 if re.search(
-                    r"(?:^|[^a-zA-Z0-9_+#.])Go(?:$|(?![a-zA-Z0-9_+#])(?!\.[a-zA-Z0-9]))",
+                    r"(?:^|[^\w+#.])Go(?!-to-market)(?:$|(?![\w+#])(?!\.\w))",
                     text,
                 ):
+                    matched = True
+                    break
+            elif alias == "jest":
+                if is_jest_tech_mention(text):
                     matched = True
                     break
             elif alias in ("ts", "js"):
                 upper = alias.upper()
                 if re.search(
-                    rf"(?:^|[^a-zA-Z0-9_+#.]){upper}(?:$|(?![a-zA-Z0-9_+#])(?!\.[a-zA-Z0-9]))",
+                    rf"(?:^|[^\w+#.]){upper}(?:$|(?![\w+#])(?!\.\w))",
                     text,
                 ):
                     matched = True

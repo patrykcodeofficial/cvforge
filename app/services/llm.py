@@ -374,30 +374,89 @@ class GeminiLlmProvider:
                 f"{joined}\n"
             )
 
-        profile_json = json.dumps(profile.model_dump(exclude_none=True), ensure_ascii=False)[:12000]
+        # Build clean substantive profile JSON (excludes links/phone/email/raw_experience_text/URLs
+        # so we never slice mid-JSON or expose unowned tech names like 'GitHub' from links)
+        prompt_profile = {
+            "name": profile.name,
+            "role": profile.role,
+            "summary": profile.summary[:1200],
+            "skills": list(profile.skills),
+            "experience": [
+                {
+                    "id": e.id,
+                    "role": e.role,
+                    "company": e.company,
+                    "has_location": bool(e.location),
+                    "location": e.location,
+                    "dates": e.dates_display or f"{e.start} - {e.end or 'present'}",
+                    "max_highlights": max(len(e.highlights), len(e.highlights_en)),
+                    "highlights": (
+                        list(e.highlights_en) if (offer.language == "en" and e.highlights_en) else list(e.highlights)
+                    )[:6],
+                }
+                for e in profile.experience[:12]
+            ],
+            "projects": [
+                {
+                    "id": p.id,
+                    "name": p.name,
+                    "description": (
+                        p.description_en if (offer.language == "en" and p.description_en) else p.description
+                    )[:240],
+                    "max_highlights": max(len(p.highlights), len(p.highlights_en)),
+                    "highlights": (
+                        list(p.highlights_en) if (offer.language == "en" and p.highlights_en) else list(p.highlights)
+                    )[:4],
+                }
+                for p in profile.projects[:8]
+            ],
+            "education_count": len(profile.education),
+            "education": [
+                {
+                    "institution": ed.institution_en if (offer.language == "en" and ed.institution_en) else ed.institution,
+                    "degree": ed.degree_en if (offer.language == "en" and ed.degree_en) else ed.degree,
+                    "has_field": bool(ed.field),
+                    "field": (ed.field_en or ed.field) if (offer.language == "en" and ed.field) else ed.field,
+                }
+                for ed in profile.education[:6]
+            ],
+            "languages_count": len(profile.languages),
+            "languages": [
+                {
+                    "name": lg.name_en if (offer.language == "en" and lg.name_en) else lg.name,
+                    "level": lg.level_en if (offer.language == "en" and lg.level_en) else lg.level,
+                }
+                for lg in profile.languages[:6]
+            ],
+        }
+        profile_json = json.dumps(prompt_profile, ensure_ascii=False)
         offer_json = json.dumps(
             {
                 "title": offer.title,
                 "company": offer.company,
-                "language": offer.language,
-                "required_skills": offer.required_skills,
+                "target_language": offer.language,
                 "matched_skills": evidence.matched_skills,
                 "secondary_skills": evidence.secondary_skills,
-                "raw_text": offer.raw_text[:2000],
+                "forbidden_missing_skills": evidence.missing_skills[:20],
+                "raw_text": offer.raw_text[:1500],
             },
             ensure_ascii=False,
         )
 
         return (
             "You are a strict, zero-hallucination ATS CV editor.\n"
-            f"Target CV language: {offer.language} (write ALL prose in this language).\n"
-            "STRICT RULES:\n"
-            "1. Use ONLY skills that appear verbatim in candidate_profile.skills. Never add missing offer skills.\n"
-            "2. Include EVERY experience id from candidate_profile.experience, with 1..N highlights (never more than the profile has).\n"
-            "3. Only reference project ids from candidate_profile.projects.\n"
-            "4. NEVER invent numbers, percentages, years, or technologies not present in candidate_profile.\n"
-            "5. Avoid generic AI filler (passionate, results-driven, synergy, pasjonat, skutecznie).\n"
-            "6. Keep summary concise (2-3 sentences, max 80 words) so the full CV fits on 1 A4 page.\n"
+            f"Target CV language: {offer.language} — set output `language` to \"{offer.language}\" and write ALL prose in this language.\n"
+            "STRICT RULES (validated automatically — violating ANY rule fails the draft):\n"
+            "1. SKILLS: Use ONLY skills that appear verbatim in candidate_profile.skills. List each skill at most ONCE across all skill groups. "
+            "Skill group `name` MUST be a plain category label (e.g. 'Core', 'Additional', 'Dopasowane', 'Pozostałe') and MUST NOT name any technology absent from candidate_profile.skills.\n"
+            "2. EXPERIENCE: Include EVERY experience `id` from candidate_profile.experience, with between 1 and `max_highlights` non-empty highlights (0 only if max_highlights == 0). "
+            "Set `location` to null if `has_location` is false.\n"
+            "3. PROJECTS: Only reference `id`s from candidate_profile.projects, each at most once, with between 1 and `max_highlights` non-empty highlights (0 only if max_highlights == 0).\n"
+            "4. EDUCATION & LANGUAGES: Set `education` to null and `languages` to null UNLESS translating them; if non-null, output the EXACT same number of entries as `education_count` / `languages_count` (NEVER output [] when count > 0), and set `field` to null whenever `has_field` is false.\n"
+            "5. ZERO HALLUCINATIONS: NEVER mention ANY technology from `forbidden_missing_skills` or any technology absent from candidate_profile (do NOT infer SQL, JavaScript, AI/LLM, GitHub, Docker, etc. unless explicitly present in candidate_profile). "
+            "NEVER invent or calculate ANY numbers or durations (do NOT write '3 months' or '2 years' computed from dates; only reuse numbers already written verbatim in candidate_profile).\n"
+            "6. NO GENERIC FILLER: Avoid 'passionate', 'results-driven', 'results-oriented', 'successfully', 'team player', 'self-motivated', 'hardworking', 'synergy', 'pasjonat', 'skutecznie', 'komunikatywny'.\n"
+            "7. CONCISE 1-PAGE FIT: Keep `summary` to 2-3 concrete sentences (max 80 words) and set `consent` to null unless a consent clause is explicitly required.\n"
             f"{feedback_block}\n"
             f"candidate_profile:\n{profile_json}\n\n"
             f"job_offer:\n{offer_json}\n"
