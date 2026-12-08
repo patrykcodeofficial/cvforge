@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 # Serialize WeasyPrint renders on 0.25 vCPU / 0.5 GiB containers to prevent OOM spikes
@@ -26,6 +27,7 @@ class PdfMeasurement:
     pages: int | None = None
 
 
+@lru_cache(maxsize=1)
 def is_weasyprint_available() -> bool:
     """Return True if WeasyPrint and its native Pango/Cairo libraries can be imported."""
     try:

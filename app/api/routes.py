@@ -23,7 +23,6 @@ from app.db.models import CandidateProfileModel, CvRunModel, JobOfferModel
 from app.db.seed import get_demo_profile
 from app.db.session import cleanup_expired_pii, get_db_manager, get_db_session
 from app.graph.state import CvGraphState
-from app.graph.workflow import build_cv_graph
 from app.schemas.cv import CvContent, CvGenerateRequest, CvGenerateResponse
 from app.schemas.offer import OfferMatchRequest, OfferMatchResponse
 from app.schemas.profile import CandidateProfile
@@ -301,6 +300,8 @@ async def generate_cv_sync(
     settings: Settings = Depends(get_settings),
 ) -> CvGenerateResponse:
     """Run the 4-node LangGraph CV workflow synchronously and persist the result."""
+    from app.graph.workflow import build_cv_graph
+
     initial_state = await _prepare_initial_state(req, settings)
     graph = build_cv_graph(
         llm=get_llm_provider(settings),
@@ -344,6 +345,8 @@ async def generate_cv_stream(
     settings: Settings = Depends(get_settings),
 ) -> StreamingResponse:
     """Stream real-time Server-Sent Events (SSE) for each node in the LangGraph CV workflow."""
+    from app.graph.workflow import build_cv_graph
+
     initial_state = await _prepare_initial_state(req, settings)
     graph = build_cv_graph(
         llm=get_llm_provider(settings),

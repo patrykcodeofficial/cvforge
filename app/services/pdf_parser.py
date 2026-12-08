@@ -5,9 +5,6 @@ from __future__ import annotations
 import io
 import re
 
-from pypdf import PdfReader
-from pypdf.errors import PyPdfError
-
 from app.schemas.profile import (
     CandidateProfile,
     EducationEntry,
@@ -372,6 +369,9 @@ def parse_pdf_bytes(pdf_bytes: bytes, file_name: str = "uploaded.pdf") -> Candid
     """Extract text from real PDF bytes via pypdf (bounded pages & chars) into CandidateProfile."""
     if not pdf_bytes or not pdf_bytes.lstrip().startswith(b"%PDF"):
         raise ValueError("Uploaded file is not a valid PDF document.")
+
+    from pypdf import PdfReader
+    from pypdf.errors import PyPdfError
 
     try:
         reader = PdfReader(io.BytesIO(pdf_bytes))

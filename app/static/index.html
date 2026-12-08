@@ -2796,12 +2796,17 @@
       });
 
       /* ------------------------------------------------------------------
-         9. Initial Render
+         9. Initial Render & Silent Backend Pre-Warm
       ------------------------------------------------------------------ */
       renderLeftMode();
       renderRightStage();
       renderRightMode();
       renderLangButtons();
+
+      // Quietly wake Neon DB & PDF engine in the background while the user reads the hero
+      setTimeout(function () {
+        fetch('/health').catch(function () {});
+      }, 80);
     })();
   </script>
 </body>
