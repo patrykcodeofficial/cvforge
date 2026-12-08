@@ -168,6 +168,7 @@ async def health_check(
         "database": dialect,
         "offers_count": int(offers_count or 0),
         "llm_provider": settings.effective_llm_provider,
+        "llm_models": settings.gemini_model_chain if settings.effective_llm_provider == "gemini" else ["local"],
         "embedding_provider": settings.effective_embedding_provider,
         "pdf_export_available": is_weasyprint_available(),
     }

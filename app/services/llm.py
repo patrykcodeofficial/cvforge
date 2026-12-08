@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -20,6 +22,8 @@ from app.schemas.cv import (
 from app.schemas.offer import ParsedOffer
 from app.schemas.profile import CandidateProfile
 from app.services.skills import SKILL_CATALOG, contains_term, skill_key
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -257,16 +261,51 @@ class LocalTemplateLlmProvider:
 
 
 class GeminiLlmProvider:
-    """Google Gemini structured-output CV drafter using the official `google-genai` SDK."""
+    """Google Gemini structured-output CV drafter with ordered multi-model fallback chain."""
 
-    def __init__(self, api_key: str, model: str = "gemini-2.5-flash") -> None:
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "gemini-4-hydrogen",
+        fallback_models: Sequence[str] = ("gemini-3.8-flash", "gemini-3.6-flash"),
+    ) -> None:
         self._api_key = api_key
-        self._model = model
+        chain: list[str] = []
+        for candidate in (model, *fallback_models):
+            clean = candidate.strip()
+            if clean and clean not in chain:
+                chain.append(clean)
+        self._models: list[str] = chain or [model]
+        self._last_provider: str = f"gemini:{self._models[0]}"
         self._fallback = LocalTemplateLlmProvider()
 
     @property
+    def models(self) -> list[str]:
+        return list(self._models)
+
+    @property
     def provider_name(self) -> str:
-        return f"gemini:{self._model}"
+        return self._last_provider
+
+    async def _call_single_model(self, model_name: str, prompt: str) -> TailoredCvDraft | None:
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=self._api_key)
+        response = await client.aio.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                temperature=0.2,
+                response_mime_type="application/json",
+                response_schema=TailoredCvDraft,
+            ),
+        )
+        if response.parsed is not None:
+            return TailoredCvDraft.model_validate(response.parsed)
+        if response.text:
+            return TailoredCvDraft.model_validate_json(response.text)
+        return None
 
     async def draft_cv(
         self,
@@ -277,28 +316,22 @@ class GeminiLlmProvider:
         attempt: int,
     ) -> TailoredCvDraft:
         prompt = self._build_prompt(profile, offer, evidence, feedback, attempt)
-        try:
-            from google import genai
-            from google.genai import types
+        for model_name in self._models:
+            try:
+                draft = await self._call_single_model(model_name, prompt)
+                if draft is not None:
+                    self._last_provider = f"gemini:{model_name}"
+                    return draft
+                logger.warning("Gemini model %s returned empty payload; trying next fallback.", model_name)
+            except Exception as exc:
+                logger.warning(
+                    "Gemini model %s failed (%s); falling back to next model.",
+                    model_name,
+                    type(exc).__name__,
+                )
 
-            client = genai.Client(api_key=self._api_key)
-            response = await client.aio.models.generate_content(
-                model=self._model,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    temperature=0.2,
-                    response_mime_type="application/json",
-                    response_schema=TailoredCvDraft,
-                ),
-            )
-            if response.parsed is not None:
-                return TailoredCvDraft.model_validate(response.parsed)
-            if response.text:
-                return TailoredCvDraft.model_validate_json(response.text)
-        except Exception:
-            # Resilient fallback so live requests never crash if Gemini quota is exhausted
-            return await self._fallback.draft_cv(profile, offer, evidence, feedback, attempt)
-
+        # Resilient final fallback if all Gemini models hit 429/RPD quota or error out
+        self._last_provider = "local"
         return await self._fallback.draft_cv(profile, offer, evidence, feedback, attempt)
 
     def _build_prompt(
@@ -351,5 +384,10 @@ def get_llm_provider(settings: Settings | None = None) -> LlmProvider:
     """Factory returning the configured LLM provider."""
     cfg = settings or get_settings()
     if cfg.effective_llm_provider == "gemini" and cfg.gemini_api_key:
-        return GeminiLlmProvider(api_key=cfg.gemini_api_key, model=cfg.gemini_model)
+        chain = cfg.gemini_model_chain
+        return GeminiLlmProvider(
+            api_key=cfg.gemini_api_key,
+            model=chain[0],
+            fallback_models=chain[1:],
+        )
     return LocalTemplateLlmProvider()

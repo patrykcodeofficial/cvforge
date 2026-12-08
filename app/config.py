@@ -27,7 +27,8 @@ class Settings(BaseSettings):
     embedding_provider: Literal["local", "gemini"] = "local"
 
     gemini_api_key: str | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-4-hydrogen"
+    gemini_fallback_models: str = "gemini-3.8-flash,gemini-3.6-flash"
     gemini_embedding_model: str = "text-embedding-004"
 
     embedding_dim: int = 64
@@ -50,6 +51,19 @@ class Settings(BaseSettings):
         if self.llm_provider == "gemini" and self.gemini_api_key:
             return "gemini"
         return "local"
+
+    @property
+    def gemini_model_chain(self) -> list[str]:
+        """Ordered, deduplicated Gemini model chain (primary + fallbacks)."""
+        raw = [self.gemini_model, *self.gemini_fallback_models.split(",")]
+        seen: set[str] = set()
+        chain: list[str] = []
+        for item in raw:
+            name = item.strip()
+            if name and name not in seen:
+                seen.add(name)
+                chain.append(name)
+        return chain
 
     @property
     def effective_embedding_provider(self) -> Literal["local", "gemini"]:
