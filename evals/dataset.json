@@ -1,0 +1,602 @@
+[
+  {
+    "id": "eval-01-pl-frontend-react",
+    "description": "Polish Junior Frontend React/TS candidate matched against NordCraft React offer",
+    "requested_language": "auto",
+    "expected_language": "pl",
+    "expected_offer_slugs": ["nordcraft-junior-frontend-react", "lumengrid-frontend-nextjs-saas"],
+    "forbidden_skills": ["Kubernetes", "Java", "Spring Boot", "Next.js"],
+    "offer_text": "Junior Frontend Developer (React / TypeScript) — NordCraft Studio (Zdalnie)\nSzukamy developera do aplikacji SaaS.\nWymagania: React, TypeScript, Tailwind CSS, REST API, Next.js, Git, Docker.\nOferujemy: 9 000 - 12 000 PLN netto B2B.",
+    "profile": {
+      "name": "Patryk Kowalski",
+      "email": "patryk.kowalski@email.com",
+      "location": "Warszawa",
+      "location_en": "Warsaw, Poland",
+      "role": "Junior Frontend Developer",
+      "skills": ["React", "TypeScript", "Tailwind CSS", "REST API", "Git"],
+      "experience": [
+        {
+          "id": "exp-1",
+          "role": "Frontend Developer Intern",
+          "company": "Studio Cyfrowe",
+          "location": "Warszawa",
+          "start": "2025-06",
+          "end": "2025-09",
+          "highlights": [
+            "Budowa komponentów UI w React, TypeScript i Tailwind CSS dla panelu SaaS.",
+            "Integracja z REST API i skrócenie czasu ładowania list o 28%."
+          ]
+        }
+      ],
+      "projects": [
+        {
+          "id": "proj-1",
+          "name": "DashKit",
+          "description": "biblioteka komponentów UI",
+          "highlights": ["Stworzenie 18 dostępnych komponentów w React i TypeScript z użyciem Git."]
+        }
+      ],
+      "education": [
+        {"institution": "Politechnika Warszawska", "degree": "inżynier", "field": "Informatyka", "start": "2023-10", "end": "2026-06"}
+      ],
+      "languages": [{"name": "polski", "level": "ojczysty"}, {"name": "angielski", "level": "B2"}]
+    }
+  },
+  {
+    "id": "eval-02-en-python-ai-mcp",
+    "description": "English Junior Python AI Engineer (MCP) candidate",
+    "requested_language": "auto",
+    "expected_language": "en",
+    "expected_offer_slugs": ["veridian-labs-python-ai-mcp", "vektor-systems-llm-app-engineer"],
+    "forbidden_skills": ["Kubernetes", "Redis", "Go", "Java"],
+    "offer_text": "Junior Python AI Engineer (MCP & Agents) — Veridian Labs (Remote)\nWe are building deterministic AI workflows.\nRequirements: Python, FastAPI, PostgreSQL, MCP, LangGraph, Docker, Redis.",
+    "profile": {
+      "name": "Patryk Kowalski",
+      "email": "patryk.kowalski@email.com",
+      "location": "Warszawa",
+      "location_en": "Warsaw, Poland",
+      "role": "Junior Full-Stack & AI Developer",
+      "skills": ["Python", "FastAPI", "PostgreSQL", "MCP", "LangGraph", "Git"],
+      "experience": [
+        {
+          "id": "exp-1",
+          "role": "Python Developer Intern",
+          "company": "DataCore",
+          "location": "Warszawa",
+          "start": "2025-03",
+          "end": "2025-08",
+          "highlights": [
+            "Budowa endpointów FastAPI i zapytań PostgreSQL dla aplikacji analitycznej."
+          ],
+          "highlights_en": [
+            "Built FastAPI endpoints and PostgreSQL queries for an analytics platform."
+          ]
+        }
+      ],
+      "projects": [
+        {
+          "id": "proj-1",
+          "name": "JobNow MCP",
+          "description": "serwer MCP do ofert IT",
+          "description_en": "MCP server for IT job offers",
+          "highlights": ["Implementacja serwera MCP i workflow LangGraph w Pythonie."],
+          "highlights_en": ["Implemented an MCP server and LangGraph workflow in Python."]
+        }
+      ],
+      "education": [
+        {"institution": "Politechnika Warszawska", "institution_en": "Warsaw University of Technology", "degree": "inżynier", "degree_en": "B.Eng.", "field": "Informatyka", "field_en": "Computer Science", "start": "2023-10", "end": "2026-06"}
+      ],
+      "languages": [
+        {"name": "polski", "level": "ojczysty", "name_en": "Polish", "level_en": "native"},
+        {"name": "angielski", "level": "C1", "name_en": "English", "level_en": "C1"}
+      ]
+    }
+  },
+  {
+    "id": "eval-03-pl-fullstack-react-python",
+    "description": "Polish Full-Stack React + Python candidate with aliases in profile",
+    "requested_language": "auto",
+    "expected_language": "pl",
+    "expected_offer_slugs": ["klara-health-fullstack-react-python"],
+    "forbidden_skills": ["AWS", "Kubernetes", "Vue"],
+    "offer_text": "Full-Stack Developer (React + Python) — Klara Health (Warszawa)\nWymagania: React, TypeScript, Python, FastAPI, PostgreSQL, Docker, AWS.\nOferujemy elastyczną pracę hybrydową.",
+    "profile": {
+      "name": "Anna Nowak",
+      "email": "anna.nowak@email.com",
+      "location": "Warszawa",
+      "role": "Full-Stack Developer",
+      "skills": ["React.js", "ts", "Python", "FastAPI", "postgres", "Docker"],
+      "experience": [
+        {
+          "id": "exp-klara",
+          "role": "Full-Stack Developer",
+          "company": "MedSoft",
+          "location": "Warszawa",
+          "start": "2023-04",
+          "end": null,
+          "highlights": [
+            "Rozwój portalu pacjenta w React.js, TypeScript i FastAPI z bazą PostgreSQL.",
+            "Konteneryzacja 4 usług backendowych w Docker."
+          ]
+        }
+      ],
+      "projects": [],
+      "education": [
+        {"institution": "Uniwersytet Warszawski", "degree": "magister", "field": "Informatyka", "start": "2018-10", "end": "2023-06"}
+      ],
+      "languages": [{"name": "polski", "level": "ojczysty"}, {"name": "angielski", "level": "B2"}]
+    }
+  },
+  {
+    "id": "eval-04-en-rag-langgraph",
+    "description": "English AI Engineer focused on RAG, LangGraph, and pgvector",
+    "requested_language": "auto",
+    "expected_language": "en",
+    "expected_offer_slugs": ["nexo-intelligence-ai-rag-langgraph", "synthetix-ml-fastapi-pgvector"],
+    "forbidden_skills": ["Java", "Spring Boot", "Angular"],
+    "offer_text": "AI Engineer — RAG & LangGraph — Nexo Intelligence (Remote)\nResponsibilities: Design hybrid retrieval and verification graphs.\nRequirements: Python, RAG, AI/LLM, LangGraph, PostgreSQL, pgvector, Docker.",
+    "profile": {
+      "name": "Marek Zielinski",
+      "email": "marek.zielinski@email.com",
+      "location": "Wrocław",
+      "location_en": "Wroclaw, Poland",
+      "role": "AI Engineer",
+      "skills": ["Python", "RAG", "AI/LLM", "LangGraph", "PostgreSQL", "pgvector", "Docker"],
+      "experience": [
+        {
+          "id": "exp-ai-1",
+          "role": "ML Engineer",
+          "company": "VectorWorks",
+          "location": "Wrocław",
+          "start": "2024-01",
+          "end": null,
+          "highlights": [
+            "Built hybrid RAG pipelines using Python, LangGraph, PostgreSQL, and pgvector.",
+            "Containerized inference services with Docker and cut p95 latency by 35%."
+          ]
+        }
+      ],
+      "projects": [
+        {
+          "id": "proj-rag",
+          "name": "DocGraph",
+          "description": "enterprise RAG evaluator",
+          "highlights": ["Designed automated RAG eval suite covering 50 domain queries."]
+        }
+      ],
+      "education": [
+        {"institution": "Politechnika Wrocławska", "institution_en": "Wroclaw University of Science and Technology", "degree": "magister", "degree_en": "M.Sc.", "field": "Sztuczna Inteligencja", "field_en": "Artificial Intelligence", "start": "2021-10", "end": "2023-09"}
+      ],
+      "languages": [{"name": "polski", "level": "ojczysty", "name_en": "Polish", "level_en": "native"}, {"name": "angielski", "level": "C1", "name_en": "English", "level_en": "C1"}]
+    }
+  },
+  {
+    "id": "eval-05-pl-java-spring",
+    "description": "Polish Java & Spring Boot Backend Developer",
+    "requested_language": "auto",
+    "expected_language": "pl",
+    "expected_offer_slugs": ["balticpay-junior-java-backend", "meridian-bank-java-spring-cloud"],
+    "forbidden_skills": ["React", "Python", "Kubernetes", "AWS"],
+    "offer_text": "Junior Java Backend Developer — BalticPay (Gdańsk)\nSzukamy programisty Java do systemów płatniczych.\nWymagania: Java, Spring Boot, PostgreSQL, SQL, Docker, Git, Kubernetes.",
+    "profile": {
+      "name": "Kamil Wiśniewski",
+      "email": "kamil.wisniewski@email.com",
+      "location": "Gdańsk",
+      "role": "Junior Java Developer",
+      "skills": ["Java", "Spring Boot", "PostgreSQL", "SQL", "Docker", "Git"],
+      "experience": [
+        {
+          "id": "exp-java",
+          "role": "Java Intern",
+          "company": "PayFlow",
+          "location": "Gdańsk",
+          "start": "2024-07",
+          "end": "2025-02",
+          "highlights": [
+            "Implementacja serwisów REST w Java i Spring Boot z bazą PostgreSQL.",
+            "Przygotowanie migracji SQL i środowisk deweloperskich w Docker."
+          ]
+        }
+      ],
+      "projects": [],
+      "education": [
+        {"institution": "Politechnika Gdańska", "degree": "inżynier", "field": "Informatyka", "start": "2021-10", "end": "2025-02"}
+      ],
+      "languages": [{"name": "polski", "level": "ojczysty"}, {"name": "angielski", "level": "B2"}]
+    }
+  },
+  {
+    "id": "eval-06-en-go-cloud",
+    "description": "English Go & Kubernetes Cloud Backend Engineer",
+    "requested_language": "auto",
+    "expected_language": "en",
+    "expected_offer_slugs": ["stratomesh-backend-go-cloud", "aether-compute-ai-platform-go"],
+    "forbidden_skills": ["React", "TypeScript", "Django"],
+    "offer_text": "Backend Engineer (Go / Cloud) — StratoMesh (Remote)\nBuild distributed cloud services.\nRequirements: Go, Docker, Kubernetes, PostgreSQL, AWS, REST API.",
+    "profile": {
+      "name": "Tomasz Krawczyk",
+      "email": "tomasz.krawczyk@email.com",
+      "location": "Kraków",
+      "location_en": "Krakow, Poland",
+      "role": "Go Backend Engineer",
+      "skills": ["Go", "Docker", "Kubernetes", "PostgreSQL", "AWS", "REST API"],
+      "experience": [
+        {
+          "id": "exp-go",
+          "role": "Backend Engineer",
+          "company": "NetPulse",
+          "location": "Kraków",
+          "start": "2022-05",
+          "end": null,
+          "highlights": [
+            "Engineered high-throughput REST API gateways in Go deployed on AWS and Kubernetes.",
+            "Tuned PostgreSQL indexing and Docker images reducing memory usage by 22%."
+          ]
+        }
+      ],
+      "projects": [],
+      "education": [
+        {"institution": "AGH Kraków", "degree": "B.Eng.", "field": "Computer Science", "start": "2018-10", "end": "2022-02"}
+      ],
+      "languages": [{"name": "Polish", "level": "native"}, {"name": "English", "level": "C1"}]
+    }
+  },
+  {
+    "id": "eval-07-override-en-on-pl-offer",
+    "description": "Explicit EN language override on a Polish job offer",
+    "requested_language": "en",
+    "expected_language": "en",
+    "expected_offer_slugs": ["lumengrid-frontend-nextjs-saas", "nordcraft-junior-frontend-react"],
+    "forbidden_skills": ["Python", "FastAPI", "Java"],
+    "offer_text": "Frontend Developer (Next.js / SaaS) — LumenGrid (Zdalnie)\nWymagania: React, TypeScript, Tailwind CSS, Next.js, Playwright, Git.\nOferujemy pracę zdalną.",
+    "profile": {
+      "name": "Karolina Mazur",
+      "email": "karolina.mazur@email.com",
+      "location": "Gdańsk",
+      "location_en": "Gdansk, Poland",
+      "role": "Frontend Developer",
+      "skills": ["React", "TypeScript", "Tailwind CSS", "Next.js", "Playwright", "Git"],
+      "experience": [
+        {
+          "id": "exp-fe",
+          "role": "Frontend Developer",
+          "company": "SaaSly",
+          "location": "Gdańsk",
+          "start": "2024-02",
+          "end": null,
+          "highlights": ["Budowa aplikacji Next.js w React i TypeScript z testami Playwright."],
+          "highlights_en": ["Built Next.js applications in React and TypeScript covered by Playwright E2E tests."]
+        }
+      ],
+      "projects": [],
+      "education": [
+        {"institution": "Uniwersytet Gdański", "institution_en": "University of Gdansk", "degree": "licencjat", "degree_en": "B.Sc.", "field": "Informatyka", "field_en": "Computer Science", "start": "2020-10", "end": "2023-06"}
+      ],
+      "languages": [{"name": "polski", "level": "ojczysty", "name_en": "Polish", "level_en": "native"}, {"name": "angielski", "level": "C1", "name_en": "English", "level_en": "C1"}]
+    }
+  },
+  {
+    "id": "eval-08-override-pl-on-en-offer",
+    "description": "Explicit PL language override on an English job offer",
+    "requested_language": "pl",
+    "expected_language": "pl",
+    "expected_offer_slugs": ["cloudforge-kubernetes-aws"],
+    "forbidden_skills": ["React", "Vue", "MongoDB"],
+    "offer_text": "Cloud & Kubernetes Engineer (AWS) — CloudForge PL (Remote)\nRequirements: Docker, Kubernetes, AWS, Linux, CI/CD, Python.",
+    "profile": {
+      "name": "Michał Lewandowski",
+      "email": "michal.lewandowski@email.com",
+      "location": "Wrocław",
+      "role": "DevOps & Cloud Engineer",
+      "skills": ["Docker", "Kubernetes", "AWS", "Linux", "CI/CD", "Python"],
+      "experience": [
+        {
+          "id": "exp-ops",
+          "role": "DevOps Engineer",
+          "company": "InfraHub",
+          "location": "Wrocław",
+          "start": "2023-01",
+          "end": null,
+          "highlights": [
+            "Utrzymanie klastrów Kubernetes na AWS i automatyzacja wdrożeń CI/CD w Linux.",
+            "Tworzenie skryptów operacyjnych w Pythonie i obrazów Docker."
+          ]
+        }
+      ],
+      "projects": [],
+      "education": [],
+      "languages": [{"name": "polski", "level": "ojczysty"}, {"name": "angielski", "level": "B2"}]
+    }
+  },
+  {
+    "id": "eval-09-pl-python-backend-finpulse",
+    "description": "Polish Junior Python Backend Developer",
+    "requested_language": "auto",
+    "expected_language": "pl",
+    "expected_offer_slugs": ["finpulse-junior-python-backend", "synthetix-ml-fastapi-pgvector"],
+    "forbidden_skills": ["Kafka", "Kubernetes", "React"],
+    "offer_text": "Junior Backend Developer (Python) — FinPulse (Poznań / Zdalnie)\nWymagania: Python, FastAPI, PostgreSQL, SQL, Docker, Pytest, Kafka.",
+    "profile": {
+      "name": "Zofia Dąbrowska",
+      "email": "zofia.dabrowska@email.com",
+      "location": "Poznań",
+      "role": "Junior Python Backend Developer",
+      "skills": ["Python", "FastAPI", "PostgreSQL", "SQL", "Docker", "Pytest"],
+      "experience": [
+        {
+          "id": "exp-py",
+          "role": "Python Intern",
+          "company": "LedgerTech",
+          "location": "Poznań",
+          "start": "2025-01",
+          "end": "2025-06",
+          "highlights": [
+            "Projektowanie endpointów REST w Pythonie i FastAPI z bazą PostgreSQL.",
+            "Pokrycie logiki biznesowej testami jednostkowymi w Pytest i uruchomienie w Docker."
+          ]
+        }
+      ],
+      "projects": [],
+      "education": [
+        {"institution": "Politechnika Poznańska", "degree": "inżynier", "field": "Informatyka", "start": "2022-10", "end": "2026-02"}
+      ],
+      "languages": [{"name": "polski", "level": "ojczysty"}, {"name": "angielski", "level": "B2"}]
+    }
+  },
+  {
+    "id": "eval-10-pl-ts-fullstack-orbitpay",
+    "description": "Polish TypeScript Full-Stack Developer (React + Node.js + Next.js)",
+    "requested_language": "auto",
+    "expected_language": "pl",
+    "expected_offer_slugs": ["orbitpay-typescript-fullstack"],
+    "forbidden_skills": ["Python", "Java", "Go"],
+    "offer_text": "TypeScript Full-Stack Developer — OrbitPay (Warszawa / Zdalnie)\nWymagania: TypeScript, React, Node.js, Next.js, PostgreSQL, Docker.\nOferujemy: 13 000 - 17 500 PLN B2B.",
+    "profile": {
+      "name": "Jakub Wójcik",
+      "email": "jakub.wojcik@email.com",
+      "location": "Warszawa",
+      "role": "TypeScript Full-Stack Developer",
+      "skills": ["TypeScript", "React", "Node.js", "Next.js", "PostgreSQL", "Docker"],
+      "experience": [
+        {
+          "id": "exp-ts",
+          "role": "Full-Stack Developer",
+          "company": "ShopPulse",
+          "location": "Warszawa",
+          "start": "2023-06",
+          "end": null,
+          "highlights": [
+            "Budowa panelu administracyjnego w Next.js, React i TypeScript.",
+            "Rozwój API w Node.js z PostgreSQL i wdrożeniami Docker."
+          ]
+        }
+      ],
+      "projects": [],
+      "education": [],
+      "languages": [{"name": "polski", "level": "ojczysty"}, {"name": "angielski", "level": "B2"}]
+    }
+  },
+  {
+    "id": "eval-11-pl-data-sql-quantia",
+    "description": "Polish Python & SQL Data Engineer",
+    "requested_language": "auto",
+    "expected_language": "pl",
+    "expected_offer_slugs": ["quantia-retail-python-sql-data", "finpulse-junior-python-backend"],
+    "forbidden_skills": ["React", "TypeScript", "Kubernetes"],
+    "offer_text": "Python & SQL Data Engineer — Quantia Retail (Poznań)\nWymagania: Python, SQL, PostgreSQL, Docker, AWS, Git.\nPraca hybrydowa w zespole danych.",
+    "profile": {
+      "name": "Natalia Kamińska",
+      "email": "natalia.kaminska@email.com",
+      "location": "Poznań",
+      "role": "Data Engineer",
+      "skills": ["Python", "SQL", "PostgreSQL", "Docker", "AWS", "Git"],
+      "experience": [
+        {
+          "id": "exp-data",
+          "role": "Junior Data Engineer",
+          "company": "MetricBox",
+          "location": "Poznań",
+          "start": "2024-03",
+          "end": null,
+          "highlights": [
+            "Budowa potoków ETL w Pythonie i SQL zasilających analitykę w PostgreSQL na AWS.",
+            "Utrzymanie środowisk w Docker i procesów code review w Git."
+          ]
+        }
+      ],
+      "projects": [],
+      "education": [],
+      "languages": [{"name": "polski", "level": "ojczysty"}, {"name": "angielski", "level": "B2"}]
+    }
+  },
+  {
+    "id": "eval-12-en-vector-search-synthetix",
+    "description": "English Python Backend & pgvector Search Engineer",
+    "requested_language": "auto",
+    "expected_language": "en",
+    "expected_offer_slugs": ["synthetix-ml-fastapi-pgvector", "nexo-intelligence-ai-rag-langgraph"],
+    "forbidden_skills": ["Java", "Angular", "Terraform"],
+    "offer_text": "Python Backend & Vector Search Engineer — Synthetix Search (Remote)\nRequirements: Python, FastAPI, SQLAlchemy, PostgreSQL, pgvector, Pytest.",
+    "profile": {
+      "name": "Piotr Szymański",
+      "email": "piotr.szymanski@email.com",
+      "location": "Warszawa",
+      "location_en": "Warsaw, Poland",
+      "role": "Python Backend Engineer",
+      "skills": ["Python", "FastAPI", "SQLAlchemy", "PostgreSQL", "pgvector", "Pytest"],
+      "experience": [
+        {
+          "id": "exp-vec",
+          "role": "Backend Engineer",
+          "company": "SearchLab",
+          "location": "Warszawa",
+          "start": "2023-09",
+          "end": null,
+          "highlights": [
+            "Developed async FastAPI and SQLAlchemy search services backed by PostgreSQL and pgvector.",
+            "Maintained Pytest integration suites covering 120 retrieval test cases."
+          ]
+        }
+      ],
+      "projects": [],
+      "education": [],
+      "languages": [{"name": "Polish", "level": "native"}, {"name": "English", "level": "C1"}]
+    }
+  },
+  {
+    "id": "eval-13-pl-design-systems-pixelworks",
+    "description": "Polish Frontend Design Systems Engineer (React, Tailwind, Figma, Vitest)",
+    "requested_language": "auto",
+    "expected_language": "pl",
+    "expected_offer_slugs": ["pixelworks-react-design-systems", "nordcraft-junior-frontend-react"],
+    "forbidden_skills": ["Python", "PostgreSQL", "Docker"],
+    "offer_text": "Frontend Engineer (React / Design Systems) — PixelWorks PL (Kraków / Zdalnie)\nWymagania: React, TypeScript, Tailwind CSS, HTML/CSS, Figma, Vitest.",
+    "profile": {
+      "name": "Aleksandra Kaczmarek",
+      "email": "ola.kaczmarek@email.com",
+      "location": "Kraków",
+      "role": "Frontend Engineer",
+      "skills": ["React", "TypeScript", "Tailwind CSS", "HTML/CSS", "Figma", "Vitest"],
+      "experience": [
+        {
+          "id": "exp-ds",
+          "role": "UI Engineer",
+          "company": "CraftUI",
+          "location": "Kraków",
+          "start": "2023-03",
+          "end": null,
+          "highlights": [
+            "Tworzenie systemu projektowego w React, TypeScript, Tailwind CSS i HTML/CSS we współpracy z Figma.",
+            "Testowanie komponentów w Vitest z pokryciem 88%."
+          ]
+        }
+      ],
+      "projects": [],
+      "education": [],
+      "languages": [{"name": "polski", "level": "ojczysty"}, {"name": "angielski", "level": "C1"}]
+    }
+  },
+  {
+    "id": "eval-14-en-dense-profile-one-page-fit",
+    "description": "Dense multi-role profile verifying 1-page A4 auto-compaction without dropping experience",
+    "requested_language": "auto",
+    "expected_language": "en",
+    "expected_offer_slugs": ["vektor-systems-llm-app-engineer", "veridian-labs-python-ai-mcp"],
+    "forbidden_skills": ["Java", "Spring Boot", "Rust"],
+    "offer_text": "LLM Application Engineer (MCP & Tools) — Vektor Systems (Remote)\nRequirements: Python, MCP, TypeScript, FastAPI, AI/LLM, Redis.",
+    "profile": {
+      "name": "Dawid Piotrowski",
+      "email": "dawid.piotrowski@email.com",
+      "location": "Warsaw, Poland",
+      "role": "LLM Application Engineer",
+      "skills": ["Python", "MCP", "TypeScript", "FastAPI", "AI/LLM", "Redis", "PostgreSQL", "Docker", "Git"],
+      "experience": [
+        {
+          "id": "exp-1",
+          "role": "Senior Python Engineer",
+          "company": "AlphaTools",
+          "location": "Warsaw",
+          "start": "2024-01",
+          "end": null,
+          "highlights": [
+            "Built Python and FastAPI microservices integrating AI/LLM tool calling and MCP protocols for enterprise teams.",
+            "Implemented Redis caching layers that reduced repeated inference requests by 42%.",
+            "Maintained TypeScript developer dashboards and Docker release pipelines across 3 environments."
+          ]
+        },
+        {
+          "id": "exp-2",
+          "role": "Backend Engineer",
+          "company": "CoreData",
+          "location": "Warsaw",
+          "start": "2022-01",
+          "end": "2023-12",
+          "highlights": [
+            "Designed PostgreSQL schemas and FastAPI endpoints processing 15000 daily webhook events.",
+            "Automated CI workflows with Git and Docker containers for backend teams.",
+            "Collaborated with frontend engineers using TypeScript API contracts."
+          ]
+        },
+        {
+          "id": "exp-3",
+          "role": "Junior Python Developer",
+          "company": "WebFlow Studio",
+          "location": "Warsaw",
+          "start": "2020-07",
+          "end": "2021-12",
+          "highlights": [
+            "Maintained Python REST services and PostgreSQL reporting queries.",
+            "Wrote automated test suites and documentation for internal APIs."
+          ]
+        }
+      ],
+      "projects": [
+        {
+          "id": "proj-1",
+          "name": "AgentBridge",
+          "description": "MCP server toolkit",
+          "highlights": [
+            "Built an open-source MCP server in Python and TypeScript with Redis rate limiting.",
+            "Added structured schema validation for AI/LLM tool invocations."
+          ]
+        },
+        {
+          "id": "proj-2",
+          "name": "QueryCache",
+          "description": "semantic Redis cache",
+          "highlights": [
+            "Implemented a lightweight Redis caching proxy for FastAPI AI endpoints.",
+            "Benchmarked latency improvements across 1000 sample prompts."
+          ]
+        },
+        {
+          "id": "proj-3",
+          "name": "SchemaSync",
+          "description": "PostgreSQL migration helper",
+          "highlights": [
+            "Created CLI scripts in Python to verify PostgreSQL schema drift in Docker."
+          ]
+        }
+      ],
+      "education": [
+        {"institution": "Warsaw University of Technology", "degree": "M.Sc.", "field": "Computer Science", "start": "2018-10", "end": "2020-06"}
+      ],
+      "languages": [{"name": "Polish", "level": "native"}, {"name": "English", "level": "C1"}]
+    }
+  },
+  {
+    "id": "eval-15-pl-java-cloud-meridian",
+    "description": "Polish Senior Java & Spring Boot Cloud Engineer (AWS + Kubernetes)",
+    "requested_language": "auto",
+    "expected_language": "pl",
+    "expected_offer_slugs": ["meridian-bank-java-spring-cloud", "balticpay-junior-java-backend"],
+    "forbidden_skills": ["Python", "React", "TypeScript"],
+    "offer_text": "Java & Spring Boot Cloud Engineer — Meridian Bank Tech (Warszawa / Hybryda)\nWymagania: Java, Spring Boot, Kubernetes, AWS, SQL, Docker.\nOferujemy: 16 000 - 22 000 PLN B2B.",
+    "profile": {
+      "name": "Łukasz Grabowski",
+      "email": "lukasz.grabowski@email.com",
+      "location": "Warszawa",
+      "role": "Senior Java Cloud Engineer",
+      "skills": ["Java", "Spring Boot", "Kubernetes", "AWS", "SQL", "Docker"],
+      "experience": [
+        {
+          "id": "exp-bank",
+          "role": "Senior Java Developer",
+          "company": "FinCore Systems",
+          "location": "Warszawa",
+          "start": "2021-03",
+          "end": null,
+          "highlights": [
+            "Architektura mikroserwisów rozliczeniowych w Java i Spring Boot uruchamianych na Kubernetes i AWS.",
+            "Optymalizacja zapytań SQL oraz konteneryzacja wdrożeń w Docker."
+          ]
+        }
+      ],
+      "projects": [],
+      "education": [
+        {"institution": "Politechnika Warszawska", "degree": "magister", "field": "Informatyka", "start": "2016-10", "end": "2021-02"}
+      ],
+      "languages": [{"name": "polski", "level": "ojczysty"}, {"name": "angielski", "level": "C1"}]
+    }
+  }
+]

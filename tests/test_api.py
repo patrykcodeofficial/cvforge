@@ -1,0 +1,229 @@
+"""End-to-end FastAPI tests covering health, demo profile, PDF upload, matching, sync & SSE CV generation."""
+
+from __future__ import annotations
+
+import json
+
+from httpx import AsyncClient
+
+
+def _build_minimal_valid_pdf(lines: list[str]) -> bytes:
+    """Generate a real valid PDF 1.4 binary with extractable text lines for pypdf."""
+
+    def _pdf_escape(s: str) -> str:
+        return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    stream_cmds = ["BT", "/F1 11 Tf", "50 760 Td", "15 TL"]
+    for idx, line in enumerate(lines):
+        escaped = _pdf_escape(line)
+        stream_cmds.append(f"({escaped}) Tj" if idx == 0 else f"T* ({escaped}) Tj")
+    stream_cmds.append("ET")
+    content_bytes = "\n".join(stream_cmds).encode("latin-1")
+
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
+        (
+            f"4 0 obj\n<< /Length {len(content_bytes)} >>\nstream\n".encode("ascii")
+            + content_bytes
+            + b"\nendstream\nendobj\n"
+        ),
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    ]
+
+    header = b"%PDF-1.4\n"
+    body = bytearray(header)
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(body))
+        body.extend(obj)
+
+    xref_pos = len(body)
+    xref_lines = [f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode("ascii")]
+    for off in offsets[1:]:
+        xref_lines.append(f"{off:010d} 00000 n \n".encode("ascii"))
+    body.extend(b"".join(xref_lines))
+    trailer = (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+        f"startxref\n{xref_pos}\n%%EOF\n"
+    ).encode("ascii")
+    body.extend(trailer)
+    return bytes(body)
+
+
+async def test_health_and_ui_index(client: AsyncClient) -> None:
+    health = await client.get("/health")
+    assert health.status_code == 200
+    body = health.json()
+    assert body["status"] == "ok"
+    assert body["database"] == "sqlite"
+    assert body["offers_count"] == 16
+    assert body["llm_provider"] == "local"
+
+    index = await client.get("/")
+    assert index.status_code == 200
+    assert "text/html" in index.headers["content-type"]
+    assert "Dopasuj CV do oferty pracy" in index.text
+    assert "/api/cv/generate/stream" in index.text
+
+
+async def test_demo_profile_endpoint(client: AsyncClient) -> None:
+    resp = await client.get("/api/profile/demo")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["name"] == "Patryk Kowalski"
+    assert "React" in data["skills"]
+    assert "Python" in data["skills"]
+    assert len(data["experience"]) >= 1
+    assert len(data["projects"]) >= 1
+
+
+async def test_parse_real_uploaded_pdf_via_pypdf(client: AsyncClient) -> None:
+    pdf_bytes = _build_minimal_valid_pdf(
+        [
+            "Jan Nowak",
+            "Junior Python Backend Developer",
+            "Warsaw | jan.nowak@example.com | github.com/jan-nowak",
+            "Skills",
+            "Python, FastAPI, PostgreSQL, Docker, Pytest, Git",
+            "Experience",
+            "Python Intern - Acme Tech, Warsaw (01.2025 - 06.2025)",
+            "- Built FastAPI REST endpoints backed by PostgreSQL and Docker.",
+            "Projects",
+            "TaskFlow - async job queue (github.com/jan-nowak/taskflow)",
+            "- Implemented worker pool in Python with Pytest unit tests.",
+            "Education",
+            "Warsaw University of Technology - B.Eng., Computer Science (10.2022 - 06.2026)",
+            "Languages",
+            "Polish (native), English (C1)",
+        ]
+    )
+
+    resp = await client.post(
+        "/api/profile/parse-pdf",
+        files={"file": ("Jan_Nowak_CV.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert resp.status_code == 200
+    profile = resp.json()
+    assert profile["name"] == "Jan Nowak"
+    assert profile["email"] == "jan.nowak@example.com"
+    assert "Python" in profile["skills"]
+    assert "FastAPI" in profile["skills"]
+    assert "PostgreSQL" in profile["skills"]
+    assert "Docker" in profile["skills"]
+    assert len(profile["experience"]) >= 1
+    assert len(profile["projects"]) >= 1
+
+    # Invalid file must return HTTP 400 cleanly
+    bad = await client.post(
+        "/api/profile/parse-pdf",
+        files={"file": ("not_a_pdf.pdf", b"plain text bytes", "application/pdf")},
+    )
+    assert bad.status_code == 400
+
+
+async def test_hybrid_offer_matching_with_aliases(client: AsyncClient) -> None:
+    resp = await client.post(
+        "/api/offers/match",
+        json={
+            "skills": ["React.js", "ts", "Python", "FastAPI", "postgres", "Docker"],
+            "role": "Full-Stack Developer",
+            "limit": 6,
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["total_offers"] == 16
+    assert len(data["matches"]) == 6
+    top = data["matches"][0]
+    assert top["offer"]["slug"] == "klara-health-fullstack-react-python"
+    assert top["match_pct"] == 100
+    assert set(top["matched_skills"]) == {"React", "TypeScript", "Python", "FastAPI", "PostgreSQL", "Docker"}
+    assert top["missing_skills"] == []
+
+
+async def test_sync_cv_generation_and_html_and_pdf_endpoints(client: AsyncClient) -> None:
+    demo = (await client.get("/api/profile/demo")).json()
+    matches = (
+        await client.post(
+            "/api/offers/match",
+            json={"skills": demo["skills"], "role": demo["role"], "limit": 3},
+        )
+    ).json()
+    first_offer_id = matches["matches"][0]["offer"]["id"]
+
+    gen_resp = await client.post(
+        "/api/cv/generate",
+        json={
+            "profile": demo,
+            "offer_id": first_offer_id,
+            "language": "auto",
+        },
+    )
+    assert gen_resp.status_code == 200
+    gen = gen_resp.json()
+    assert gen["verified"] is True
+    assert gen["fits_one_page"] is True
+    assert gen["attempts"] >= 1
+    assert gen["validation_errors"] == []
+    assert "@page { size: A4; margin: 15mm; }" in gen["html"]
+    assert "Patryk Kowalski" in gen["html"]
+
+    run_id = gen["run_id"]
+    html_resp = await client.get(f"/api/cv/{run_id}/html")
+    assert html_resp.status_code == 200
+    assert "text/html" in html_resp.headers["content-type"]
+    assert "<!DOCTYPE html>" in html_resp.text
+
+    pdf_resp = await client.get(f"/api/cv/{run_id}/pdf")
+    # 200 when WeasyPrint + GTK is installed (Docker/Linux), 501 clean fallback on bare Windows
+    assert pdf_resp.status_code in (200, 501)
+    if pdf_resp.status_code == 200:
+        assert pdf_resp.headers["content-type"] == "application/pdf"
+        assert pdf_resp.content.startswith(b"%PDF")
+    else:
+        assert pdf_resp.json()["fallback"] == "window.print"
+
+
+async def test_sse_stream_cv_generation_emits_all_4_nodes_and_complete(client: AsyncClient) -> None:
+    demo = (await client.get("/api/profile/demo")).json()
+
+    resp = await client.post(
+        "/api/cv/generate/stream",
+        json={
+            "profile": demo,
+            "offer_text": (
+                "Junior Python AI Engineer (MCP) — Veridian Labs (Remote)\n"
+                "Requirements: Python, FastAPI, PostgreSQL, MCP, LangGraph, Docker."
+            ),
+            "language": "auto",
+        },
+    )
+    assert resp.status_code == 200
+    assert "text/event-stream" in resp.headers["content-type"]
+
+    events: list[tuple[str, dict[str, object]]] = []
+    for raw_frame in resp.text.strip().split("\n\n"):
+        ev_type = ""
+        data_str = ""
+        for line in raw_frame.splitlines():
+            if line.startswith("event:"):
+                ev_type = line[6:].strip()
+            elif line.startswith("data:"):
+                data_str += line[5:].strip()
+        if ev_type and data_str:
+            events.append((ev_type, json.loads(data_str)))
+
+    step_nodes = [payload["node"] for ev, payload in events if ev == "step"]
+    assert step_nodes == ["parse_offer", "match_evidence", "draft_cv", "verify_and_fit"]
+
+    complete_events = [payload for ev, payload in events if ev == "complete"]
+    assert len(complete_events) == 1
+    final = complete_events[0]
+    assert final["verified"] is True
+    assert final["fitsOnePage"] is True
+    assert final["language"] == "en"
+    assert "runId" in final
+    assert "Docker" not in str(final["html"])
+    assert "LangGraph" not in str(final["html"])

@@ -1,0 +1,369 @@
+"""REST & SSE endpoints for cvforge."""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import Settings, get_settings
+from app.db.models import CandidateProfileModel, CvRunModel, JobOfferModel
+from app.db.seed import get_demo_profile
+from app.db.session import get_db_session
+from app.graph.state import CvGraphState
+from app.graph.workflow import build_cv_graph
+from app.schemas.cv import CvContent, CvGenerateRequest, CvGenerateResponse
+from app.schemas.offer import OfferMatchRequest, OfferMatchResponse
+from app.schemas.profile import CandidateProfile
+from app.services.embeddings import get_embedding_provider
+from app.services.llm import get_llm_provider
+from app.services.matching import match_job_offers
+from app.services.pdf_export import is_weasyprint_available, render_pdf_bytes
+from app.services.pdf_parser import parse_cv_text, parse_pdf_bytes
+from app.services.skills import slugify
+
+router = APIRouter()
+
+
+def _normalize_profile_input(profile: CandidateProfile) -> CandidateProfile:
+    """If freeform raw_experience_text was sent without structured entries, parse it cleanly."""
+    if (
+        profile.raw_experience_text
+        and not profile.experience
+        and not profile.projects
+        and not profile.education
+    ):
+        parsed = parse_cv_text(
+            f"{profile.name}\n{profile.role}\n{profile.raw_experience_text}",
+            file_name=profile.file_name or "manual.txt",
+        )
+        return profile.model_copy(
+            update={
+                "experience": parsed.experience,
+                "projects": parsed.projects,
+                "education": parsed.education or profile.education,
+                "languages": parsed.languages or profile.languages,
+            }
+        )
+    return profile
+
+
+async def _prepare_initial_state(
+    req: CvGenerateRequest,
+    session: AsyncSession,
+    settings: Settings,
+) -> CvGraphState:
+    profile = _normalize_profile_input(req.profile)
+    offer_text = (req.offer_text or "").strip()
+    title_hint = ""
+    company_hint = ""
+    keywords_hint: list[str] = []
+    language_hint: str | None = None
+
+    if req.offer_id is not None:
+        offer_row = await session.get(JobOfferModel, req.offer_id)
+        if offer_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Job offer id={req.offer_id} not found.",
+            )
+        offer_text = offer_text or offer_row.description
+        title_hint = offer_row.title
+        company_hint = offer_row.company
+        keywords_hint = list(offer_row.keywords or [])
+        language_hint = offer_row.language
+    elif not offer_text:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Provide either offer_id or non-empty offer_text.",
+        )
+
+    return CvGraphState(
+        profile=profile,
+        offer_text=offer_text,
+        offer_id=req.offer_id,
+        offer_title_hint=title_hint,
+        offer_company_hint=company_hint,
+        offer_keywords_hint=keywords_hint,
+        offer_language_hint=language_hint,
+        requested_language=req.language,
+        validation_errors=[],
+        fits_one_page=True,
+        page_fill=0.0,
+        attempt=0,
+        max_attempts=settings.max_cv_attempts,
+        rendered_html="",
+        provider=settings.effective_llm_provider,
+        step_events=[],
+    )
+
+
+async def _persist_cv_run(
+    session: AsyncSession,
+    profile: CandidateProfile,
+    final_state: dict[str, Any],
+    latency_ms: int,
+) -> CvRunModel:
+    profile_row = CandidateProfileModel(
+        id=str(uuid.uuid4()),
+        name=profile.name,
+        email=profile.email,
+        location=profile.location,
+        role=profile.role,
+        links=[lnk.model_dump() for lnk in profile.links],
+        skills=list(profile.skills),
+        experience=[e.model_dump() for e in profile.experience],
+        projects=[p.model_dump() for p in profile.projects],
+        education=[ed.model_dump() for ed in profile.education],
+        languages=[lg.model_dump() for lg in profile.languages],
+    )
+    session.add(profile_row)
+
+    parsed_offer = final_state["parsed_offer"]
+    materialized_cv: CvContent = final_state["materialized_cv"]
+    errors = list(final_state.get("validation_errors") or [])
+    fits = bool(final_state.get("fits_one_page", True))
+    verified = len(errors) == 0 and fits
+
+    run_row = CvRunModel(
+        id=str(uuid.uuid4()),
+        profile_id=profile_row.id,
+        offer_title=parsed_offer.title,
+        offer_company=parsed_offer.company,
+        language=materialized_cv.language,
+        status="verified" if verified else "warning",
+        attempts=int(final_state.get("attempt", 1)),
+        hallucination_violations=errors,
+        fits_one_page=fits,
+        latency_ms=latency_ms,
+        provider=str(final_state.get("provider", "local")),
+        cv_json=materialized_cv.model_dump(),
+        rendered_html=str(final_state.get("rendered_html", "")),
+    )
+    session.add(run_row)
+    await session.commit()
+    return run_row
+
+
+@router.get("/health")
+async def health_check(
+    session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """Return service health, DB dialect, offer count, and active providers."""
+    offers_count = await session.scalar(select(func.count()).select_from(JobOfferModel))
+    dialect = session.bind.dialect.name if session.bind is not None else "unknown"
+    return {
+        "status": "ok",
+        "database": dialect,
+        "offers_count": int(offers_count or 0),
+        "llm_provider": settings.effective_llm_provider,
+        "embedding_provider": settings.effective_embedding_provider,
+        "pdf_export_available": is_weasyprint_available(),
+    }
+
+
+@router.get("/api/profile/demo", response_model=CandidateProfile)
+async def get_demo_candidate_profile() -> CandidateProfile:
+    """Return clean demo candidate profile JSON."""
+    return get_demo_profile()
+
+
+@router.post("/api/profile/parse-pdf", response_model=CandidateProfile)
+async def parse_uploaded_pdf(file: UploadFile = File(...)) -> CandidateProfile:
+    """Extract candidate skills, experience, and contact info from an uploaded PDF via pypdf."""
+    filename = file.filename or "uploaded.pdf"
+    content = await file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="PDF file exceeds 10 MB limit.",
+        )
+    try:
+        return parse_pdf_bytes(content, file_name=filename)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post("/api/offers/match", response_model=OfferMatchResponse)
+async def match_offers(
+    req: OfferMatchRequest,
+    session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> OfferMatchResponse:
+    """Run hybrid exact/alias + semantic vector matching against indexed IT job offers."""
+    embedder = get_embedding_provider(settings)
+    return await match_job_offers(session=session, request=req, embedder=embedder)
+
+
+@router.post("/api/cv/generate", response_model=CvGenerateResponse)
+async def generate_cv_sync(
+    req: CvGenerateRequest,
+    session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> CvGenerateResponse:
+    """Run the 4-node LangGraph CV workflow synchronously and persist the result."""
+    initial_state = await _prepare_initial_state(req, session, settings)
+    graph = build_cv_graph(
+        llm=get_llm_provider(settings),
+        embedder=get_embedding_provider(settings),
+    )
+
+    started = time.perf_counter()
+    final_state: dict[str, Any] = await graph.ainvoke(initial_state)
+    latency_ms = int((time.perf_counter() - started) * 1000)
+
+    run_row = await _persist_cv_run(session, initial_state["profile"], final_state, latency_ms)
+    materialized_cv: CvContent = final_state["materialized_cv"]
+    errors = list(final_state.get("validation_errors") or [])
+    fits = bool(final_state.get("fits_one_page", True))
+
+    return CvGenerateResponse(
+        run_id=run_row.id,
+        language=materialized_cv.language,
+        verified=(len(errors) == 0 and fits),
+        fits_one_page=fits,
+        page_fill=float(final_state.get("page_fill", 0.0)),
+        attempts=int(final_state.get("attempt", 1)),
+        provider=str(final_state.get("provider", "local")),
+        latency_ms=latency_ms,
+        validation_errors=errors,
+        cv=materialized_cv,
+        html=str(final_state.get("rendered_html", "")),
+    )
+
+
+def _format_sse(event: str, payload: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+@router.post("/api/cv/generate/stream")
+async def generate_cv_stream(
+    req: CvGenerateRequest,
+    session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> StreamingResponse:
+    """Stream real-time Server-Sent Events (SSE) for each node in the LangGraph CV workflow."""
+    initial_state = await _prepare_initial_state(req, session, settings)
+    graph = build_cv_graph(
+        llm=get_llm_provider(settings),
+        embedder=get_embedding_provider(settings),
+    )
+
+    async def event_stream() -> AsyncIterator[str]:
+        started = time.perf_counter()
+        merged_state: dict[str, Any] = dict(initial_state)
+
+        try:
+            async for chunk in graph.astream(initial_state, stream_mode="updates"):
+                for node_name, update in chunk.items():
+                    if isinstance(update, dict):
+                        merged_state.update(update)
+                    step_payload: dict[str, Any] = {
+                        "node": node_name,
+                        "status": "done",
+                        "attempt": int(merged_state.get("attempt", 1)),
+                    }
+                    if node_name == "parse_offer" and "parsed_offer" in merged_state:
+                        step_payload["language"] = merged_state["parsed_offer"].language
+                        step_payload["skillsCount"] = len(merged_state["parsed_offer"].required_skills)
+                    elif node_name == "match_evidence" and "matched_evidence" in merged_state:
+                        step_payload["matchedSkills"] = len(merged_state["matched_evidence"].matched_skills)
+                    elif node_name == "verify_and_fit":
+                        step_payload["fitsOnePage"] = bool(merged_state.get("fits_one_page", True))
+                        step_payload["violations"] = len(merged_state.get("validation_errors") or [])
+
+                    yield _format_sse("step", step_payload)
+
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            run_row = await _persist_cv_run(session, initial_state["profile"], merged_state, latency_ms)
+
+            materialized_cv: CvContent = merged_state["materialized_cv"]
+            errors = list(merged_state.get("validation_errors") or [])
+            fits = bool(merged_state.get("fits_one_page", True))
+
+            final_payload = {
+                "runId": run_row.id,
+                "language": materialized_cv.language,
+                "verified": len(errors) == 0 and fits,
+                "fitsOnePage": fits,
+                "pageFill": float(merged_state.get("page_fill", 0.0)),
+                "attempts": int(merged_state.get("attempt", 1)),
+                "provider": str(merged_state.get("provider", "local")),
+                "latencyMs": latency_ms,
+                "validationErrors": errors,
+                "cv": materialized_cv.model_dump(),
+                "html": str(merged_state.get("rendered_html", "")),
+            }
+            yield _format_sse("complete", final_payload)
+        except Exception as exc:
+            yield _format_sse("error", {"detail": str(exc)})
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/api/cv/{run_id}/html", response_class=HTMLResponse)
+async def get_cv_html(
+    run_id: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> HTMLResponse:
+    """Return the standalone monochrome ATS Layout A HTML document for a run."""
+    run_row = await session.get(CvRunModel, run_id)
+    if run_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="CV run not found.")
+    return HTMLResponse(content=run_row.rendered_html, status_code=status.HTTP_200_OK)
+
+
+@router.get("/api/cv/{run_id}/pdf")
+async def get_cv_pdf(
+    run_id: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """Return an A4 PDF via WeasyPrint when available, or HTTP 501 with print-fallback hint."""
+    run_row = await session.get(CvRunModel, run_id)
+    if run_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="CV run not found.")
+
+    pdf_bytes = render_pdf_bytes(run_row.rendered_html)
+    if pdf_bytes is None:
+        return JSONResponse(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            content={
+                "detail": (
+                    "Server-side PDF rendering via WeasyPrint requires GTK/Pango libraries "
+                    "(pre-installed in Docker). Use the browser print-to-PDF fallback."
+                ),
+                "fallback": "window.print",
+                "html_url": f"/api/cv/{run_id}/html",
+            },
+        )
+
+    name = ""
+    if isinstance(run_row.cv_json, dict):
+        basics = run_row.cv_json.get("basics")
+        if isinstance(basics, dict):
+            name = str(basics.get("name", ""))
+    filename = f"CV_{slugify(name or 'cv')}_A4.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

@@ -1,0 +1,355 @@
+"""LLM drafting providers: deterministic local drafter + optional Google Gemini structured output."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Protocol
+
+from app.config import Settings, get_settings
+from app.schemas.cv import (
+    CvLanguage,
+    EducationTranslation,
+    LanguageTranslation,
+    SkillGroup,
+    TailoredCvDraft,
+    TailoredExperienceItem,
+    TailoredProjectItem,
+)
+from app.schemas.offer import ParsedOffer
+from app.schemas.profile import CandidateProfile
+from app.services.skills import SKILL_CATALOG, contains_term, skill_key
+
+
+@dataclass
+class MatchedEvidence:
+    """Ranked candidate evidence produced by the `match_evidence` LangGraph node."""
+
+    matched_skills: list[str]
+    secondary_skills: list[str]
+    missing_skills: list[str]
+    ranked_experience_highlights: dict[str, list[str]]
+    ranked_project_ids: list[str]
+    ranked_project_highlights: dict[str, list[str]]
+
+
+class LlmProvider(Protocol):
+    """Protocol implemented by local deterministic and Gemini LLM CV drafters."""
+
+    @property
+    def provider_name(self) -> str: ...
+
+    async def draft_cv(
+        self,
+        profile: CandidateProfile,
+        offer: ParsedOffer,
+        evidence: MatchedEvidence,
+        feedback: list[str],
+        attempt: int,
+    ) -> TailoredCvDraft: ...
+
+
+def _sanitize_offer_context(title: str, allowed_skill_keys: set[str], allowed_numbers: set[str]) -> str:
+    """Remove any technology names or numbers from offer title that the candidate does NOT own."""
+    cleaned = re.sub(r"\s*\([^)]*\)\s*", " ", title or "").strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    if not cleaned:
+        return ""
+    # Reject offer title phrase if it mentions any catalog skill or number absent from the profile
+    for num in re.findall(r"[0-9]+", cleaned):
+        if num not in allowed_numbers:
+            return ""
+    for entry in SKILL_CATALOG:
+        key = skill_key(entry.canonical)
+        if key in allowed_skill_keys:
+            continue
+        for alias in entry.aliases:
+            if alias in ("go", "ai", "ts", "js"):
+                if re.search(
+                    r"(?:^|[^a-zA-Z0-9_+#])" + re.escape(entry.canonical) + r"(?:$|[^a-zA-Z0-9_+#])",
+                    cleaned,
+                ):
+                    return ""
+            elif contains_term(cleaned, alias):
+                return ""
+    if len(cleaned) > 48:
+        return ""
+    return cleaned
+
+
+class LocalTemplateLlmProvider:
+    """Zero-cost, offline, deterministic CV drafter that respects zero-hallucination rules & retry feedback."""
+
+    @property
+    def provider_name(self) -> str:
+        return "local"
+
+    async def draft_cv(
+        self,
+        profile: CandidateProfile,
+        offer: ParsedOffer,
+        evidence: MatchedEvidence,
+        feedback: list[str],
+        attempt: int,
+    ) -> TailoredCvDraft:
+        lang: CvLanguage = offer.language
+        is_en = lang == "en"
+
+        # Detect whether retry feedback requests a tighter 1-page layout
+        feedback_text = " ".join(feedback).lower()
+        needs_compact = attempt > 1 or ("page" in feedback_text or "1 page" in feedback_text or "fill" in feedback_text)
+        extra_compact = attempt >= 3
+
+        # Allowed profile sets for safe phrasing
+        profile_dump_str = json.dumps(profile.model_dump(), ensure_ascii=False)
+        allowed_numbers = set(re.findall(r"[0-9]+", profile_dump_str))
+        allowed_skill_keys = {skill_key(s) for s in profile.skills if s.strip()}
+
+        candidate_role = profile.role.strip() or ("Software Developer" if is_en else "Specjalista IT")
+        top_matched = evidence.matched_skills[:3]
+        headline = (
+            f"{candidate_role} · {', '.join(top_matched)}"
+            if top_matched
+            else candidate_role
+        )
+
+        # Build concise summary strictly from profile facts & skills
+        stack_phrase = (
+            ", ".join(top_matched)
+            if top_matched
+            else (", ".join(profile.skills[:3]) if profile.skills else ("software engineering" if is_en else "tworzeniu oprogramowania"))
+        )
+        safe_role = _sanitize_offer_context(offer.title, allowed_skill_keys, allowed_numbers)
+
+        if is_en:
+            role_ctx = f"the {safe_role} role" if safe_role else "this role"
+            if extra_compact:
+                summary = f"{candidate_role} experienced in {stack_phrase}, structured for {role_ctx}."
+            else:
+                sec = (
+                    f" Additional verified skills include {', '.join(evidence.secondary_skills[:3])}."
+                    if evidence.secondary_skills
+                    else " Focused on maintainable implementation and measurable product delivery."
+                )
+                summary = (
+                    f"{candidate_role} with hands-on experience in {stack_phrase}, "
+                    f"prioritized for {role_ctx}.{sec}"
+                )
+        else:
+            role_ctx = f"wymagań stanowiska {safe_role}" if safe_role else "kluczowych wymagań tej oferty"
+            if extra_compact:
+                summary = f"{candidate_role} z doświadczeniem w {stack_phrase}, dopasowanym do {role_ctx}."
+            else:
+                sec = (
+                    f" Pozostałe potwierdzone kompetencje: {', '.join(evidence.secondary_skills[:3])}."
+                    if evidence.secondary_skills
+                    else " Nacisk na czytelny kod, stabilne wdrożenia i mierzalne rezultaty."
+                )
+                summary = (
+                    f"{candidate_role} z praktycznym doświadczeniem w {stack_phrase}, "
+                    f"uporządkowanym pod kątem {role_ctx}.{sec}"
+                )
+
+        # Skill groups (strictly profile skills, matched first, plain ATS lines)
+        skill_groups: list[SkillGroup] = []
+        if evidence.matched_skills:
+            skill_groups.append(
+                SkillGroup(
+                    name="Core / Matched" if is_en else "Dopasowane do oferty",
+                    skills=list(evidence.matched_skills),
+                )
+            )
+            if evidence.secondary_skills:
+                skill_groups.append(
+                    SkillGroup(
+                        name="Additional" if is_en else "Pozostałe",
+                        skills=list(evidence.secondary_skills),
+                    )
+                )
+        elif profile.skills:
+            skill_groups.append(
+                SkillGroup(
+                    name="Technologies" if is_en else "Technologie",
+                    skills=list(profile.skills),
+                )
+            )
+
+        # Experience items (MUST include every job from profile)
+        max_exp_bullets = 1 if extra_compact else (2 if needs_compact else 3)
+        exp_items: list[TailoredExperienceItem] = []
+        for exp in profile.experience:
+            ranked = evidence.ranked_experience_highlights.get(exp.id)
+            if ranked is None:
+                ranked = list(exp.highlights_en if (is_en and exp.highlights_en) else exp.highlights)
+            chosen_bullets = ranked[:max_exp_bullets] if ranked else []
+            if ranked and not chosen_bullets:
+                chosen_bullets = ranked[:1]
+            exp_items.append(
+                TailoredExperienceItem(
+                    id=exp.id,
+                    highlights=chosen_bullets,
+                    location=None,
+                )
+            )
+
+        # Project items (select top relevant projects; trim aggressively on compact retry)
+        max_projects = 1 if extra_compact else (2 if needs_compact else 3)
+        max_proj_bullets = 1 if needs_compact else 2
+        proj_by_id = {p.id: p for p in profile.projects}
+        proj_items: list[TailoredProjectItem] = []
+        for pid in evidence.ranked_project_ids[:max_projects]:
+            orig = proj_by_id.get(pid)
+            if orig is None:
+                continue
+            ranked_p = evidence.ranked_project_highlights.get(pid)
+            if ranked_p is None:
+                ranked_p = list(orig.highlights_en if (is_en and orig.highlights_en) else orig.highlights)
+            chosen_p_bullets = ranked_p[:max_proj_bullets] if ranked_p else []
+            desc = (
+                orig.description_en
+                if is_en and orig.description_en
+                else (orig.description or None)
+            )
+            proj_items.append(
+                TailoredProjectItem(
+                    id=pid,
+                    highlights=chosen_p_bullets,
+                    description=desc,
+                )
+            )
+
+        # Education & language translations (preserving exact entry counts)
+        education_tr: list[EducationTranslation] | None = None
+        if is_en and profile.education:
+            education_tr = [
+                EducationTranslation(
+                    institution=ed.institution_en or ed.institution,
+                    degree=ed.degree_en or ed.degree or "Degree",
+                    field=(ed.field_en or ed.field) if ed.field else None,
+                )
+                for ed in profile.education
+            ]
+
+        languages_tr: list[LanguageTranslation] | None = None
+        if is_en and profile.languages:
+            languages_tr = [
+                LanguageTranslation(
+                    name=lg.name_en or lg.name,
+                    level=lg.level_en or lg.level,
+                )
+                for lg in profile.languages
+            ]
+
+        consent = offer.consent_clause if offer.consent_clause else None
+
+        return TailoredCvDraft(
+            language=lang,
+            headline=headline,
+            summary=summary,
+            skills=skill_groups,
+            experience=exp_items,
+            projects=proj_items,
+            education=education_tr,
+            languages=languages_tr,
+            consent=consent,
+        )
+
+
+class GeminiLlmProvider:
+    """Google Gemini structured-output CV drafter using the official `google-genai` SDK."""
+
+    def __init__(self, api_key: str, model: str = "gemini-2.5-flash") -> None:
+        self._api_key = api_key
+        self._model = model
+        self._fallback = LocalTemplateLlmProvider()
+
+    @property
+    def provider_name(self) -> str:
+        return f"gemini:{self._model}"
+
+    async def draft_cv(
+        self,
+        profile: CandidateProfile,
+        offer: ParsedOffer,
+        evidence: MatchedEvidence,
+        feedback: list[str],
+        attempt: int,
+    ) -> TailoredCvDraft:
+        prompt = self._build_prompt(profile, offer, evidence, feedback, attempt)
+        try:
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(api_key=self._api_key)
+            response = await client.aio.models.generate_content(
+                model=self._model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    temperature=0.2,
+                    response_mime_type="application/json",
+                    response_schema=TailoredCvDraft,
+                ),
+            )
+            if response.parsed is not None:
+                return TailoredCvDraft.model_validate(response.parsed)
+            if response.text:
+                return TailoredCvDraft.model_validate_json(response.text)
+        except Exception:
+            # Resilient fallback so live requests never crash if Gemini quota is exhausted
+            return await self._fallback.draft_cv(profile, offer, evidence, feedback, attempt)
+
+        return await self._fallback.draft_cv(profile, offer, evidence, feedback, attempt)
+
+    def _build_prompt(
+        self,
+        profile: CandidateProfile,
+        offer: ParsedOffer,
+        evidence: MatchedEvidence,
+        feedback: list[str],
+        attempt: int,
+    ) -> str:
+        feedback_block = ""
+        if feedback:
+            joined = "\n".join(f"- {err}" for err in feedback)
+            feedback_block = (
+                f"\nPREVIOUS ATTEMPT ({attempt - 1}) FAILED VALIDATION. YOU MUST FIX EVERY ISSUE BELOW:\n"
+                f"{joined}\n"
+            )
+
+        profile_json = json.dumps(profile.model_dump(exclude_none=True), ensure_ascii=False)
+        offer_json = json.dumps(
+            {
+                "title": offer.title,
+                "company": offer.company,
+                "language": offer.language,
+                "required_skills": offer.required_skills,
+                "matched_skills": evidence.matched_skills,
+                "secondary_skills": evidence.secondary_skills,
+                "raw_text": offer.raw_text[:2000],
+            },
+            ensure_ascii=False,
+        )
+
+        return (
+            "You are a strict, zero-hallucination ATS CV editor.\n"
+            f"Target CV language: {offer.language} (write ALL prose in this language).\n"
+            "STRICT RULES:\n"
+            "1. Use ONLY skills that appear verbatim in candidate_profile.skills. Never add missing offer skills.\n"
+            "2. Include EVERY experience id from candidate_profile.experience, with 1..N highlights (never more than the profile has).\n"
+            "3. Only reference project ids from candidate_profile.projects.\n"
+            "4. NEVER invent numbers, percentages, years, or technologies not present in candidate_profile.\n"
+            "5. Avoid generic AI filler (passionate, results-driven, synergy, pasjonat, skutecznie).\n"
+            "6. Keep summary concise (2-3 sentences, max 80 words) so the full CV fits on 1 A4 page.\n"
+            f"{feedback_block}\n"
+            f"candidate_profile:\n{profile_json}\n\n"
+            f"job_offer:\n{offer_json}\n"
+        )
+
+
+def get_llm_provider(settings: Settings | None = None) -> LlmProvider:
+    """Factory returning the configured LLM provider."""
+    cfg = settings or get_settings()
+    if cfg.effective_llm_provider == "gemini" and cfg.gemini_api_key:
+        return GeminiLlmProvider(api_key=cfg.gemini_api_key, model=cfg.gemini_model)
+    return LocalTemplateLlmProvider()
