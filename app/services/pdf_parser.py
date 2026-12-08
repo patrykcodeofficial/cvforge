@@ -6,6 +6,7 @@ import io
 import re
 
 from pypdf import PdfReader
+from pypdf.errors import PyPdfError
 
 from app.schemas.profile import (
     CandidateProfile,
@@ -15,10 +16,13 @@ from app.schemas.profile import (
     LinkEntry,
     ProjectEntry,
 )
-from app.services.skills import extract_skills_from_text, slugify
+from app.services.skills import extract_skills_from_text
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_PHONE_RE = re.compile(r"(?:\+\d{1,3}[\s-]?)?(?:\d[\s-]?){9,11}")
+_PHONE_RE = re.compile(
+    r"(?:(?<!\d)\+\d{1,3}[\s-]?(?:\d[\s-]?){8,11}(?!\d)|"
+    r"(?<!\d)\d{3}[\s-]\d{3}[\s-]\d{3}(?!\d))"
+)
 _URL_RE = re.compile(r"(?:https?://)?(?:www\.)?(?:github\.com|linkedin\.com/in)/[A-Za-z0-9_.-]+/?", re.IGNORECASE)
 _DATE_RANGE_RE = re.compile(
     r"((?:\d{2}\.\d{4}|\d{4}-\d{2}|\d{4})\s*[–—-]\s*(?:\d{2}\.\d{4}|\d{4}-\d{2}|\d{4}|obecnie|present))",
@@ -266,10 +270,6 @@ def parse_cv_text(text: str, file_name: str = "uploaded.pdf") -> CandidateProfil
     if not role:
         role = f"Software Developer ({', '.join(skills[:2])})" if skills else "Software Developer"
 
-    handle = slugify(name)
-    if not email:
-        email = f"{handle.replace('-', '.')}@email.com"
-
     return CandidateProfile(
         file_name=file_name,
         name=name,
@@ -292,12 +292,21 @@ def parse_pdf_bytes(pdf_bytes: bytes, file_name: str = "uploaded.pdf") -> Candid
     if not pdf_bytes or not pdf_bytes.lstrip().startswith(b"%PDF"):
         raise ValueError("Uploaded file is not a valid PDF document.")
 
-    reader = PdfReader(io.BytesIO(pdf_bytes))
-    extracted_pages: list[str] = []
-    for page in reader.pages:
-        page_text = page.extract_text() or ""
-        if page_text.strip():
-            extracted_pages.append(page_text)
+    try:
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        if reader.is_encrypted:
+            raise ValueError("PDF file is password-protected and cannot be read.")
+        extracted_pages: list[str] = []
+        for page in reader.pages:
+            page_text = page.extract_text() or ""
+            if page_text.strip():
+                extracted_pages.append(page_text)
+    except ValueError:
+        raise
+    except (PyPdfError, OSError, KeyError, IndexError, TypeError) as exc:
+        raise ValueError(
+            "Uploaded PDF is corrupted or uses an unsupported format."
+        ) from exc
 
     full_text = "\n".join(extracted_pages).strip()
     if not full_text:

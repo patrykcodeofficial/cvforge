@@ -8,7 +8,11 @@ import re
 from dataclasses import dataclass
 
 from app.schemas.cv import CvContent, CvLanguage
-from app.services.pdf_export import measure_weasyprint_pages
+from app.services.pdf_export import (
+    PdfMeasurement,
+    measure_weasyprint_pages,
+    measure_weasyprint_pages_async,
+)
 
 # A4 geometry: 210x297mm with 15mm margins -> 180x267mm printable box (~756pt height)
 PAGE_WIDTH_MM = 210
@@ -96,8 +100,21 @@ def format_date_range(
     return f"{start_str}{DATE_RANGE}{end_str}"
 
 
+_SAFE_HREF_RE = re.compile(r"^(?:https?://|mailto:)", re.IGNORECASE)
+
+
+def _is_safe_href(href: str) -> bool:
+    cleaned = (href or "").strip()
+    if not cleaned or any(ord(ch) < 32 for ch in cleaned):
+        return False
+    return _SAFE_HREF_RE.match(cleaned) is not None
+
+
 def _link(href: str, text: str) -> str:
-    return f'<a href="{escape_html(href)}">{escape_html(text)}</a>'
+    cleaned = (href or "").strip()
+    if not _is_safe_href(cleaned):
+        return escape_html(text)
+    return f'<a href="{escape_html(cleaned)}">{escape_html(text)}</a>'
 
 
 def _section(title: str, body: str) -> str:
@@ -191,6 +208,7 @@ def render_cv_html(cv: CvContent) -> str:
     if cv.consent:
         sections.append(f'<p class="consent">{escape_html(cv.consent)}</p>')
 
+    contact_block = f'{_inline_list(contact_items, "list contact")}\n' if contact_items else ""
     body_sections = "\n".join(sections)
     return (
         f"<!DOCTYPE html>\n"
@@ -204,7 +222,7 @@ def render_cv_html(cv: CvContent) -> str:
         f"<header>\n"
         f"<h1>{escape_html(basics.name)}</h1>\n"
         f'<p class="headline">{escape_html(cv.headline)}</p>\n'
-        f'{_inline_list(contact_items, "list contact")}\n'
+        f"{contact_block}"
         f"</header>\n"
         f"{body_sections}\n"
         f"</body>\n"
@@ -293,12 +311,7 @@ def _estimate_pt_height(cv: CvContent) -> float:
     return height
 
 
-def check_one_page_fit(cv: CvContent, rendered_html: str) -> PageFitResult:
-    """Check whether the rendered ATS CV fits cleanly on 1 A4 page."""
-    estimated_pt = _estimate_pt_height(cv)
-    page_fill = round(estimated_pt / PRINTABLE_HEIGHT_PT, 3)
-
-    wp = measure_weasyprint_pages(rendered_html)
+def _build_page_fit_result(page_fill: float, wp: PdfMeasurement) -> PageFitResult:
     if wp.available and wp.pages is not None:
         fits = wp.pages <= 1
         hint = (
@@ -325,3 +338,19 @@ def check_one_page_fit(cv: CvContent, rendered_html: str) -> PageFitResult:
         measured_by="budget",
         hint=hint,
     )
+
+
+def check_one_page_fit(cv: CvContent, rendered_html: str) -> PageFitResult:
+    """Check whether the rendered ATS CV fits cleanly on 1 A4 page (sync)."""
+    estimated_pt = _estimate_pt_height(cv)
+    page_fill = round(estimated_pt / PRINTABLE_HEIGHT_PT, 3)
+    wp = measure_weasyprint_pages(rendered_html)
+    return _build_page_fit_result(page_fill, wp)
+
+
+async def check_one_page_fit_async(cv: CvContent, rendered_html: str) -> PageFitResult:
+    """Check 1-page A4 fit without blocking the asyncio event loop or bypassing PDF semaphore."""
+    estimated_pt = _estimate_pt_height(cv)
+    page_fill = round(estimated_pt / PRINTABLE_HEIGHT_PT, 3)
+    wp = await measure_weasyprint_pages_async(rendered_html)
+    return _build_page_fit_result(page_fill, wp)

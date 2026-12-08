@@ -86,7 +86,7 @@ class CvContent(BaseModel):
 class CvGenerateRequest(BaseModel):
     profile: CandidateProfile
     offer_id: int | None = None
-    offer_text: str = ""
+    offer_text: str = Field(default="", max_length=20000)
     language: RequestedLanguage = "auto"
 
 

@@ -65,12 +65,20 @@ def get_rate_limiter() -> SlidingWindowRateLimiter:
 
 
 def extract_client_ip(request: Request) -> str:
-    """Resolve real client IP behind Azure Container Apps / reverse proxy headers."""
+    """Resolve real client IP behind Azure Container Apps Envoy / reverse proxy headers.
+
+    Prefers `X-Envoy-External-Address` (set by Azure Container Apps ingress), then falls back
+    to the rightmost hop of `X-Forwarded-For` (appended by the trusted edge proxy, preventing
+    leftmost-header spoofing), and finally `request.client.host`.
+    """
+    envoy_ip = (request.headers.get("x-envoy-external-address") or "").strip()
+    if envoy_ip:
+        return envoy_ip
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
-        first = forwarded.split(",")[0].strip()
-        if first:
-            return first
+        hops = [part.strip() for part in forwarded.split(",") if part.strip()]
+        if hops:
+            return hops[-1]
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
@@ -80,16 +88,36 @@ async def rate_limit_dependency(
     request: Request,
     settings: Settings = Depends(get_settings),
 ) -> None:
-    """FastAPI dependency enforcing `RATE_LIMIT_PER_MINUTE` per IP."""
+    """FastAPI dependency enforcing `RATE_LIMIT_PER_MINUTE` per IP on heavy endpoints."""
     limit = settings.rate_limit_per_minute
     if limit <= 0:
         return
 
     client_ip = extract_client_ip(request)
-    allowed, retry_after = _rate_limiter.check(client_ip, limit)
+    allowed, retry_after = _rate_limiter.check(f"heavy:{client_ip}", limit)
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=f"Rate limit exceeded ({limit} requests per minute). Try again in {retry_after}s.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+async def match_rate_limit_dependency(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+) -> None:
+    """Higher-headroom per-IP rate limit for offer matching & infinite scroll pagination."""
+    base_limit = settings.rate_limit_per_minute
+    if base_limit <= 0:
+        return
+
+    match_limit = max(30, base_limit * 4)
+    client_ip = extract_client_ip(request)
+    allowed, retry_after = _rate_limiter.check(f"match:{client_ip}", match_limit)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Match rate limit exceeded ({match_limit} requests per minute). Try again in {retry_after}s.",
             headers={"Retry-After": str(retry_after)},
         )

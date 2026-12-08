@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Float, Text, cast, func, literal, select
+from sqlalchemy import Float, Text, any_, cast, func, literal, select, text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,9 +25,12 @@ from app.services.skills import (
     strip_diacritics,
 )
 
+logger = logging.getLogger(__name__)
+
 RRF_K = 60.0
 MAX_MATCH_RESULTS = 50
 PG_CANDIDATE_POOL_PER_CHANNEL = 250
+PG_HNSW_EF_SEARCH = 300
 
 _LIGHTWEIGHT_OFFER_COLUMNS = (
     JobOfferModel.id,
@@ -231,8 +235,8 @@ def _extract_offer_tech_keywords(
             seen_keys.add(k)
             tech_keywords.append(kw)
 
-    # Enrich sparse offers (<3 tech tags) from title (always loaded in Stage 1)
-    if len(tech_keywords) < 3 and offer_row.title:
+    # Always include explicit tech skills named in the job title (e.g. "Python Dev z AI / RAG")
+    if offer_row.title:
         for extracted in extract_skills_from_text(offer_row.title):
             k = skill_key(extracted)
             if k and k not in seen_keys and not is_noise_keyword(extracted):
@@ -325,20 +329,29 @@ def build_pg_lexical_candidate_stmt(
     query_vec: list[float] | None,
     limit: int = PG_CANDIDATE_POOL_PER_CHANNEL,
 ) -> Any:
-    """Build Stage-1 Channel A (JSONB GIN `?|` lexical candidate query without description)."""
-    gin_filter = JobOfferModel.keywords.op("?|")(cast(skill_terms, postgresql.ARRAY(Text)))
+    """Build Stage-1 Channel A (JSONB GIN `?|` ordered by exact skill overlap count)."""
+    terms_arr = cast(skill_terms, postgresql.ARRAY(Text))
+    gin_filter = JobOfferModel.keywords.op("?|")(terms_arr)
+    kw_elem = func.jsonb_array_elements_text(JobOfferModel.keywords).table_valued("value").alias("kw_elem")
+    overlap_count = (
+        select(func.count())
+        .select_from(kw_elem)
+        .where(kw_elem.c.value == any_(terms_arr))
+        .correlate(JobOfferModel)
+        .scalar_subquery()
+    )
     if query_vec:
         dist_expr = JobOfferModel.embedding.cosine_distance(query_vec)
         return (
             select(*_LIGHTWEIGHT_OFFER_COLUMNS, dist_expr.label("distance"))
             .where(gin_filter)
-            .order_by(dist_expr)
+            .order_by(overlap_count.desc(), dist_expr.asc(), JobOfferModel.id.desc())
             .limit(limit)
         )
     return (
         select(*_LIGHTWEIGHT_OFFER_COLUMNS, literal(None, type_=Float).label("distance"))
         .where(gin_filter)
-        .order_by(JobOfferModel.id.desc())
+        .order_by(overlap_count.desc(), JobOfferModel.id.desc())
         .limit(limit)
     )
 
@@ -420,6 +433,14 @@ async def match_job_offers(
                 has_more=False,
                 matches=[],
             )
+
+        # Raise pgvector HNSW ef_search from default 40 -> 300 so Channel B returns full pool
+        if has_nonzero_query and hasattr(session, "begin_nested"):
+            try:
+                async with session.begin_nested():
+                    await session.execute(text(f"SET LOCAL hnsw.ef_search = {int(PG_HNSW_EF_SEARCH)}"))
+            except Exception as exc:  # pragma: no cover - defensive guard for non-HNSW PG setups
+                logger.debug("Could not set hnsw.ef_search: %s", exc)
 
         # Stage 1: Lightweight bounded candidate retrieval (never pulls all rows or descriptions)
         candidates_by_id: dict[int, tuple[_OfferCandidate, float]] = {}
@@ -580,7 +601,7 @@ async def match_job_offers(
                     + role_bonus
                     + seniority_adj
                 )
-                if skill_score >= 1.0 and seniority_adj >= 0.0:
+                if skill_score >= 1.0 and len(matched_list) >= 2 and seniority_adj >= 0.0:
                     hybrid_score = round(max(0.13, min(1.0, raw_score)), 4)
                     match_pct = 100
                 else:
@@ -603,7 +624,7 @@ async def match_job_offers(
         )
         ranked_pairs.append((direct_count, item))
 
-    # Sort strictly by displayed match_pct first so percentages are ALWAYS non-increasing
+    # Sort strictly by displayed match_pct first with deterministic offer.id tie-breaker
     ranked_pairs.sort(
         key=lambda pair: (
             pair[1].match_pct,
@@ -612,6 +633,7 @@ async def match_job_offers(
             len(pair[1].matched_skills),
             pair[1].skill_score,
             pair[1].semantic_score,
+            pair[1].offer.id,
         ),
         reverse=True,
     )

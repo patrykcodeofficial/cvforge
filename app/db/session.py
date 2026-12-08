@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from sqlalchemy import text
+from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
     AsyncEngine,
@@ -18,7 +19,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.config import Settings, get_settings
-from app.db.models import Base
+from app.db.models import Base, CandidateProfileModel, CvRunModel
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +170,22 @@ class DatabaseManager:
         """Create tables if they do not exist (plus pgvector extension & search indexes on PG)."""
         async with self.engine.begin() as conn:
             if conn.dialect.name == "postgresql":
+                # Fast-path on already-provisioned DBs to keep Azure scale-from-zero cold starts fast
+                if create_search_indexes:
+                    ready_row = (
+                        await conn.execute(
+                            text(
+                                "SELECT "
+                                "to_regclass(current_schema() || '.job_offers') IS NOT NULL "
+                                "AND to_regclass(current_schema() || '.candidate_profiles') IS NOT NULL "
+                                "AND to_regclass(current_schema() || '.cv_runs') IS NOT NULL "
+                                "AND to_regclass(current_schema() || '.ix_job_offers_embedding_hnsw') IS NOT NULL "
+                                "AND to_regclass(current_schema() || '.ix_job_offers_keywords_gin') IS NOT NULL"
+                            )
+                        )
+                    ).scalar()
+                    if ready_row:
+                        return
                 await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             await conn.run_sync(Base.metadata.create_all)
             if conn.dialect.name == "postgresql":
@@ -210,6 +227,23 @@ def set_db_manager(manager: DatabaseManager | None) -> None:
     """Override process-wide DatabaseManager (used in tests)."""
     global _default_manager
     _default_manager = manager
+
+
+async def cleanup_expired_pii(session: AsyncSession, retention_days: int) -> int:
+    """Purge stored CV runs and candidate profile PII older than `retention_days`."""
+    if retention_days <= 0:
+        return 0
+    cutoff = datetime.now(UTC) - timedelta(days=retention_days)
+    runs_del = await session.execute(
+        delete(CvRunModel).where(CvRunModel.created_at < cutoff)
+    )
+    prof_del = await session.execute(
+        delete(CandidateProfileModel).where(CandidateProfileModel.created_at < cutoff)
+    )
+    removed = int(runs_del.rowcount or 0) + int(prof_del.rowcount or 0)
+    if removed > 0:
+        await session.commit()
+    return removed
 
 
 async def get_db_session() -> AsyncIterator[AsyncSession]:

@@ -55,3 +55,9 @@ def measure_weasyprint_pages(html: str) -> PdfMeasurement:
         return PdfMeasurement(available=True, pages=len(doc.pages))
     except (ImportError, OSError):
         return PdfMeasurement(available=False, pages=None)
+
+
+async def measure_weasyprint_pages_async(html: str) -> PdfMeasurement:
+    """Bounded-concurrency async wrapper around WeasyPrint page counting."""
+    async with PDF_RENDER_SEMAPHORE:
+        return await asyncio.to_thread(measure_weasyprint_pages, html)

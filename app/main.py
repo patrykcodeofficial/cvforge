@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from app.api.routes import router as api_router
 from app.config import get_settings
 from app.db.seed import seed_offers_if_empty
-from app.db.session import get_db_manager
+from app.db.session import cleanup_expired_pii, get_db_manager
 from app.services.embeddings import get_embedding_provider
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -27,6 +27,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await manager.init_schema()
     async with manager.session_factory() as session:
         await seed_offers_if_empty(session, embedder=get_embedding_provider(settings))
+        if settings.cv_run_retention_days > 0:
+            await cleanup_expired_pii(session, settings.cv_run_retention_days)
     yield
 
 

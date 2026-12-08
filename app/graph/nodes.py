@@ -8,7 +8,7 @@ from typing import Any
 from app.graph.state import CvGraphState
 from app.schemas.cv import CvLanguage
 from app.schemas.offer import ParsedOffer
-from app.services.ats_renderer import check_one_page_fit, render_cv_html
+from app.services.ats_renderer import check_one_page_fit_async, render_cv_html
 from app.services.embeddings import EmbeddingProvider, cosine_similarity
 from app.services.llm import LlmProvider, MatchedEvidence
 from app.services.skills import (
@@ -242,7 +242,7 @@ def make_verify_and_fit_node():
         violations = validate_tailored_cv(profile, draft)
         materialized = apply_tailored_cv(profile, draft)
         rendered_html = render_cv_html(materialized)
-        fit = check_one_page_fit(materialized, rendered_html)
+        fit = await check_one_page_fit_async(materialized, rendered_html)
 
         all_errors = list(violations)
         if not fit.fits_one_page and fit.hint:

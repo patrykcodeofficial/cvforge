@@ -1384,20 +1384,16 @@
       function buildApiProfilePayload() {
         const activeSkills = getActiveSkills();
         const name = state.profile.name.trim() || 'Kandydat';
-        const handle = slugifyHandle(name);
         return {
           file_name: state.profile.fileName || null,
           name: name,
-          email: state.profile.email || (handle.replace(/-/g, '.') + '@email.com'),
+          email: (state.profile.email || '').trim(),
           phone: state.profile.phone || null,
-          location: state.profile.location || 'Warszawa',
-          location_en: state.profile.location_en || 'Warsaw, Poland',
+          location: state.profile.location || null,
+          location_en: state.profile.location_en || null,
           role: state.profile.role.trim() || 'Software Developer',
-          summary: state.profile.summary || '',
-          links: state.profile.links && state.profile.links.length ? state.profile.links : [
-            { label: 'GitHub', url: 'https://github.com/' + handle },
-            { label: 'LinkedIn', url: 'https://linkedin.com/in/' + handle }
-          ],
+          summary: state.usingCustomExperienceText ? '' : (state.profile.summary || ''),
+          links: Array.isArray(state.profile.links) ? state.profile.links : [],
           skills: activeSkills,
           experience: state.usingCustomExperienceText ? [] : state.profile.experience,
           projects: state.usingCustomExperienceText ? [] : state.profile.projects,
@@ -1495,10 +1491,15 @@
         }
 
         const seq = ++state.matchRequestSeq;
+        const matchSummary = (
+          state.usingCustomExperienceText
+            ? (state.profile.experienceText || '')
+            : (state.profile.summary || state.profile.experienceText || '')
+        ).trim().slice(0, 1500);
         const snapshot = {
           skills: activeSkills.slice(),
           role: state.profile.role || '',
-          summary: state.profile.summary || ''
+          summary: matchSummary
         };
         state.offersQuerySnapshot = snapshot;
         state.offersOffset = 0;
@@ -2020,6 +2021,7 @@
         (basics.links || []).forEach(function (lnk) {
           if (lnk && lnk.url) contactItems.push(displayUrl(lnk.url));
         });
+        els.cvPreviewContact.classList.toggle('hidden', contactItems.length === 0);
         els.cvPreviewContact.innerHTML = contactItems.map(function (item) {
           return '<span>' + escapeHtml(item) + '</span>';
         }).join(' · ');
@@ -2315,23 +2317,17 @@
           let buffer = '';
           let finalData = null;
 
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-
-            const frames = buffer.split('\n\n');
-            buffer = frames.pop() || '';
-
-            for (let i = 0; i < frames.length; i += 1) {
-              const frame = frames[i].trim();
+          async function processSseFrames(rawFrames) {
+            for (let i = 0; i < rawFrames.length; i += 1) {
+              const frame = rawFrames[i].trim();
               if (!frame) continue;
               let eventType = 'message';
-              let dataStr = '';
+              const dataLines = [];
               frame.split('\n').forEach(function (line) {
                 if (line.startsWith('event:')) eventType = line.slice(6).trim();
-                else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+                else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
               });
+              const dataStr = dataLines.join('\n');
               if (!dataStr) continue;
               const parsed = JSON.parse(dataStr);
 
@@ -2351,6 +2347,22 @@
                 throw new Error(parsed.detail || 'Błąd przetwarzania CV.');
               }
             }
+          }
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) {
+              buffer += decoder.decode().replace(/\r\n/g, '\n');
+              if (buffer.trim()) {
+                await processSseFrames([buffer]);
+              }
+              break;
+            }
+            buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+
+            const frames = buffer.split('\n\n');
+            buffer = frames.pop() || '';
+            await processSseFrames(frames);
           }
 
           if (controller.signal.aborted) return;
@@ -2524,8 +2536,15 @@
       });
 
       els.btnClearForm.addEventListener('click', function () {
+        state.profile.fileName = '';
         state.profile.name = '';
+        state.profile.email = '';
+        state.profile.phone = null;
+        state.profile.location = null;
+        state.profile.location_en = null;
         state.profile.role = '';
+        state.profile.summary = '';
+        state.profile.links = [];
         state.profile.skills = [];
         state.profile.experienceText = '';
         state.profile.experience = [];

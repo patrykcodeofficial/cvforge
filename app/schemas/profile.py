@@ -55,18 +55,18 @@ class LanguageEntry(BaseModel):
 class CandidateProfile(BaseModel):
     """Canonical candidate profile — the single source of truth for CV generation."""
 
-    file_name: str | None = None
-    name: str = Field(..., min_length=1)
-    email: str = ""
-    phone: str | None = None
-    location: str | None = None
-    location_en: str | None = None
-    role: str = ""
-    summary: str = ""
-    links: list[LinkEntry] = Field(default_factory=list)
-    skills: list[str] = Field(default_factory=list)
-    experience: list[ExperienceEntry] = Field(default_factory=list)
-    projects: list[ProjectEntry] = Field(default_factory=list)
-    education: list[EducationEntry] = Field(default_factory=list)
-    languages: list[LanguageEntry] = Field(default_factory=list)
-    raw_experience_text: str | None = None
+    file_name: str | None = Field(default=None, max_length=200)
+    name: str = Field(..., min_length=1, max_length=160)
+    email: str = Field(default="", max_length=160)
+    phone: str | None = Field(default=None, max_length=40)
+    location: str | None = Field(default=None, max_length=120)
+    location_en: str | None = Field(default=None, max_length=120)
+    role: str = Field(default="", max_length=160)
+    summary: str = Field(default="", max_length=3000)
+    links: list[LinkEntry] = Field(default_factory=list, max_length=10)
+    skills: list[str] = Field(default_factory=list, max_length=80)
+    experience: list[ExperienceEntry] = Field(default_factory=list, max_length=25)
+    projects: list[ProjectEntry] = Field(default_factory=list, max_length=20)
+    education: list[EducationEntry] = Field(default_factory=list, max_length=10)
+    languages: list[LanguageEntry] = Field(default_factory=list, max_length=10)
+    raw_experience_text: str | None = Field(default=None, max_length=20000)

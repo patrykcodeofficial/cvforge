@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
@@ -292,20 +293,27 @@ class GeminiLlmProvider:
         from google.genai import types
 
         client = genai.Client(api_key=self._api_key)
-        response = await client.aio.models.generate_content(
-            model=model_name,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                temperature=0.2,
-                response_mime_type="application/json",
-                response_schema=TailoredCvDraft,
-            ),
-        )
-        if response.parsed is not None:
-            return TailoredCvDraft.model_validate(response.parsed)
-        if response.text:
-            return TailoredCvDraft.model_validate_json(response.text)
-        return None
+        try:
+            response = await client.aio.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    temperature=0.2,
+                    response_mime_type="application/json",
+                    response_schema=TailoredCvDraft,
+                ),
+            )
+            if response.parsed is not None:
+                return TailoredCvDraft.model_validate(response.parsed)
+            if response.text:
+                return TailoredCvDraft.model_validate_json(response.text)
+            return None
+        finally:
+            aio_client = getattr(client, "aio", None)
+            aclose = getattr(aio_client, "aclose", None)
+            if callable(aclose):
+                with contextlib.suppress(Exception):
+                    await aclose()
 
     async def draft_cv(
         self,
@@ -324,10 +332,12 @@ class GeminiLlmProvider:
                     return draft
                 logger.warning("Gemini model %s returned empty payload; trying next fallback.", model_name)
             except Exception as exc:
+                safe_msg = str(exc).replace(self._api_key, "***")[:240]
                 logger.warning(
-                    "Gemini model %s failed (%s); falling back to next model.",
+                    "Gemini model %s failed (%s: %s); falling back to next model.",
                     model_name,
                     type(exc).__name__,
+                    safe_msg,
                 )
 
         # Resilient final fallback if all Gemini models hit 429/RPD quota or error out

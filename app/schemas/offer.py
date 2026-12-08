@@ -25,9 +25,9 @@ class JobOfferOut(BaseModel):
 
 
 class OfferMatchRequest(BaseModel):
-    skills: list[str] = Field(default_factory=list)
-    role: str = ""
-    summary: str = ""
+    skills: list[str] = Field(default_factory=list, max_length=60)
+    role: str = Field(default="", max_length=200)
+    summary: str = Field(default="", max_length=4000)
     limit: int = Field(default=10, ge=1, le=50)
     offset: int = Field(default=0, ge=0, le=49)
 

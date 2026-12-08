@@ -41,6 +41,7 @@ class Settings(BaseSettings):
 
     # Public deployment hardening (set 0 to disable in tests)
     rate_limit_per_minute: int = 10
+    cv_run_retention_days: int = 30
 
     @property
     def is_postgres(self) -> bool:

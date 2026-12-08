@@ -43,7 +43,7 @@ def test_pg_two_stage_queries_compile_gin_and_hnsw_without_description() -> None
     dialect = postgresql.asyncpg.dialect()
     query_vec = [0.25, 0.5, 0.75, 0.0]
 
-    # Channel A: JSONB GIN `?|` lexical query
+    # Channel A: JSONB GIN `?|` lexical query ordered by exact skill overlap count
     stmt_lex = build_pg_lexical_candidate_stmt(
         skill_terms=["Python", "PostgreSQL", "SQL"],
         query_vec=query_vec,
@@ -52,7 +52,8 @@ def test_pg_two_stage_queries_compile_gin_and_hnsw_without_description() -> None
     sql_lex = str(stmt_lex.compile(dialect=dialect))
     assert "job_offers.keywords ?|" in sql_lex
     assert "TEXT[]" in sql_lex
-    assert "ORDER BY job_offers.embedding <=> $1" in sql_lex
+    assert "jsonb_array_elements_text" in sql_lex
+    assert "job_offers.embedding <=>" in sql_lex
     assert "LIMIT" in sql_lex
     assert "job_offers.description" not in sql_lex
 

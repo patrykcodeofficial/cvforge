@@ -299,8 +299,8 @@ def parse_offer_page(html: str, entry: SitemapEntry) -> ParsedSyncedOffer:
 
         return ParsedSyncedOffer(
             source_id=entry.id,
-            slug=entry.slug,
-            url=entry.url,
+            slug=entry.slug[:120],
+            url=entry.url[:300],
             title=title[:200],
             company=company_name[:140],
             city=city[:100],
@@ -347,8 +347,8 @@ def parse_offer_page(html: str, entry: SitemapEntry) -> ParsedSyncedOffer:
 
         return ParsedSyncedOffer(
             source_id=entry.id,
-            slug=entry.slug,
-            url=entry.url,
+            slug=entry.slug[:120],
+            url=entry.url[:300],
             title=title[:200],
             company=company_name[:140],
             city=city[:100],
@@ -476,42 +476,62 @@ async def sync_eldorado_offers(
                     )
                     vector = await provider.embed(embed_text)
 
-                    existing_row = await session.scalar(
-                        select(JobOfferModel).where(JobOfferModel.slug == parsed.slug)
-                    )
-                    if existing_row is not None:
-                        existing_row.title = parsed.title
-                        existing_row.company = parsed.company
-                        existing_row.city = parsed.city
-                        existing_row.work_mode = parsed.work_mode
-                        existing_row.salary = parsed.salary
-                        existing_row.seniority = parsed.seniority
-                        existing_row.language = parsed.language
-                        existing_row.keywords = parsed.keywords
-                        existing_row.description = parsed.description
-                        existing_row.url = parsed.url
-                        existing_row.embedding = vector
-                    else:
-                        session.add(
-                            JobOfferModel(
-                                slug=parsed.slug,
-                                title=parsed.title,
-                                company=parsed.company,
-                                city=parsed.city,
-                                work_mode=parsed.work_mode,
-                                salary=parsed.salary,
-                                seniority=parsed.seniority,
-                                language=parsed.language,
-                                keywords=parsed.keywords,
-                                description=parsed.description,
-                                url=parsed.url,
-                                embedding=vector,
-                            )
+                    # Isolate each DB upsert in a savepoint so one DB error never poisons the session
+                    async with session.begin_nested():
+                        existing_row = await session.scalar(
+                            select(JobOfferModel).where(JobOfferModel.slug == parsed.slug)
                         )
+                        if existing_row is not None:
+                            existing_row.title = parsed.title
+                            existing_row.company = parsed.company
+                            existing_row.city = parsed.city
+                            existing_row.work_mode = parsed.work_mode
+                            existing_row.salary = parsed.salary
+                            existing_row.seniority = parsed.seniority
+                            existing_row.language = parsed.language
+                            existing_row.keywords = parsed.keywords
+                            existing_row.description = parsed.description
+                            existing_row.url = parsed.url
+                            existing_row.embedding = vector
+                        else:
+                            session.add(
+                                JobOfferModel(
+                                    slug=parsed.slug,
+                                    title=parsed.title,
+                                    company=parsed.company,
+                                    city=parsed.city,
+                                    work_mode=parsed.work_mode,
+                                    salary=parsed.salary,
+                                    seniority=parsed.seniority,
+                                    language=parsed.language,
+                                    keywords=parsed.keywords,
+                                    description=parsed.description,
+                                    url=parsed.url,
+                                    embedding=vector,
+                                )
+                            )
+                        await session.flush()
+                    existing_slugs.add(parsed.slug)
+                    existing_urls.add(parsed.url)
                     upserted += 1
                 except Exception:
                     errors += 1
                     continue
+
+        # Safely prune vanished czyjesteldorado.pl offers only when a full healthy sitemap was scanned
+        pruned_expired = 0
+        sitemap_urls = {entry.url[:300] for entry in all_entries}
+        eldorado_existing = {
+            u for u in existing_urls if u.startswith("https://czyjesteldorado.pl/")
+        }
+        if scanned_entries >= 1000 and len(sitemap_urls) >= int(len(eldorado_existing) * 0.5):
+            stale_urls = sorted(eldorado_existing - sitemap_urls)
+            for chunk_start in range(0, len(stale_urls), 500):
+                chunk = stale_urls[chunk_start : chunk_start + 500]
+                del_stale = await session.execute(
+                    delete(JobOfferModel).where(JobOfferModel.url.in_(chunk))
+                )
+                pruned_expired += int(del_stale.rowcount or 0)
 
         # Once real offers exist, purge any initial demo seed offers so only real offers remain
         real_offers_present = upserted > 0 or any(
@@ -524,7 +544,7 @@ async def sync_eldorado_offers(
             )
             purged_seeds = int(del_result.rowcount or 0)
 
-        if upserted > 0 or purged_seeds > 0:
+        if upserted > 0 or purged_seeds > 0 or pruned_expired > 0:
             await session.commit()
 
         total_in_db = int(

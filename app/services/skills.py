@@ -29,7 +29,7 @@ SKILL_CATALOG: tuple[SkillEntry, ...] = (
     SkillEntry("Redux", ("redux", "redux toolkit"), "frameworks"),
     SkillEntry("Zustand", ("zustand",), "frameworks"),
     SkillEntry("GraphQL", ("graphql",), "frameworks"),
-    SkillEntry("REST API", ("rest api", "restful", "rest"), "frameworks"),
+    SkillEntry("REST API", ("rest api", "rest apis", "restful api", "restful apis", "restful"), "frameworks"),
     SkillEntry("Vite", ("vite",), "cloud"),
     SkillEntry("Figma", ("figma",), "cloud"),
     # Testing
@@ -47,10 +47,10 @@ SKILL_CATALOG: tuple[SkillEntry, ...] = (
     SkillEntry("Alembic", ("alembic",), "databases"),
     SkillEntry("Pydantic", ("pydantic",), "frameworks"),
     SkillEntry("Node.js", ("node.js", "nodejs", "node js"), "frameworks"),
-    SkillEntry("Express", ("express", "express.js", "expressjs"), "frameworks"),
+    SkillEntry("Express", ("express.js", "expressjs"), "frameworks"),
     SkillEntry("NestJS", ("nestjs", "nest.js"), "frameworks"),
     SkillEntry("Java", ("java",), "languages"),
-    SkillEntry("Spring Boot", ("spring boot", "springboot", "spring"), "frameworks"),
+    SkillEntry("Spring Boot", ("spring boot", "springboot", "spring framework"), "frameworks"),
     SkillEntry("Kotlin", ("kotlin",), "languages"),
     SkillEntry("Go", ("go", "golang"), "languages"),
     SkillEntry("Rust", ("rust",), "languages"),
@@ -60,7 +60,9 @@ SKILL_CATALOG: tuple[SkillEntry, ...] = (
     # Databases & Data
     SkillEntry("PostgreSQL", ("postgresql", "postgres", "psql"), "databases"),
     SkillEntry("pgvector", ("pgvector",), "databases"),
-    SkillEntry("SQL", ("sql", "mysql", "sqlite"), "databases"),
+    SkillEntry("SQL", ("sql",), "databases"),
+    SkillEntry("MySQL", ("mysql",), "databases"),
+    SkillEntry("SQLite", ("sqlite", "sqlite3"), "databases"),
     SkillEntry("MongoDB", ("mongodb", "mongo"), "databases"),
     SkillEntry("Redis", ("redis",), "databases"),
     SkillEntry("Kafka", ("kafka", "apache kafka"), "databases"),
@@ -72,9 +74,14 @@ SKILL_CATALOG: tuple[SkillEntry, ...] = (
     SkillEntry("GCP", ("gcp", "google cloud", "google cloud platform"), "cloud"),
     SkillEntry("Azure", ("azure", "microsoft azure"), "cloud"),
     SkillEntry("Terraform", ("terraform",), "cloud"),
-    SkillEntry("CI/CD", ("ci/cd", "github actions", "gitlab ci"), "cloud"),
-    SkillEntry("Git", ("git", "github", "gitlab"), "cloud"),
-    SkillEntry("Linux", ("linux", "bash"), "cloud"),
+    SkillEntry("CI/CD", ("ci/cd", "cicd"), "cloud"),
+    SkillEntry("GitHub Actions", ("github actions",), "cloud"),
+    SkillEntry("GitLab CI", ("gitlab ci",), "cloud"),
+    SkillEntry("Git", ("git",), "cloud"),
+    SkillEntry("GitHub", ("github",), "cloud"),
+    SkillEntry("GitLab", ("gitlab",), "cloud"),
+    SkillEntry("Linux", ("linux",), "cloud"),
+    SkillEntry("Bash", ("bash",), "cloud"),
     # AI / LLM
     SkillEntry("LangGraph", ("langgraph",), "ai"),
     SkillEntry("LangChain", ("langchain",), "ai"),
@@ -118,6 +125,11 @@ for _entry in SKILL_CATALOG:
     CANONICAL_TO_CATEGORY[_entry.canonical.lower()] = _entry.category
     for _alias in _entry.aliases:
         ALIAS_TO_CANONICAL[_alias.lower()] = _entry.canonical
+
+# Standalone tag aliases safe ONLY for tag normalization (not free-form prose extraction)
+ALIAS_TO_CANONICAL.setdefault("rest", "REST API")
+ALIAS_TO_CANONICAL.setdefault("spring", "Spring Boot")
+ALIAS_TO_CANONICAL.setdefault("express", "Express")
 
 
 def strip_diacritics(text: str) -> str:
@@ -191,8 +203,11 @@ IMPLIED_SKILLS: dict[str, tuple[str, ...]] = {
     "spring boot": ("Java",),
     "express": ("Node.js", "JavaScript"),
     "nestjs": ("Node.js", "JavaScript"),
-    "github actions": ("CI/CD",),
-    "gitlab ci": ("CI/CD",),
+    "github actions": ("CI/CD", "GitHub", "Git"),
+    "gitlab ci": ("CI/CD", "GitLab", "Git"),
+    "github": ("Git",),
+    "gitlab": ("Git",),
+    "bash": ("Linux",),
 }
 
 # Soft/methodology/HR noise keywords frequently mixed into real job-board tags
@@ -322,14 +337,20 @@ def expand_implied_skills(user_skills: Iterable[str]) -> set[str]:
 
 
 def contains_term(haystack: str, term: str) -> bool:
-    """Whole-token, tech-symbol-safe match (e.g., 'Java' does not match 'JavaScript', 'C#' works)."""
+    """Whole-token, tech-symbol-safe match that still matches before sentence-ending punctuation.
+
+    Prevents partial-word collisions ('Java' != 'JavaScript', 'js' != 'Next.js', 'net' != '.NET')
+    while matching tokens followed by sentence-ending periods ('Experience with Python.').
+    """
     if not haystack or not term:
         return False
     lower_hay = haystack.lower()
     lower_term = term.lower().strip()
     if not lower_term:
         return False
-    pattern = r"(?:^|[^a-z0-9_+#.])" + re.escape(lower_term) + r"(?:$|[^a-z0-9_+#.])"
+    left_boundary = r"(?:^|[^a-z0-9_+#])" if lower_term.startswith(".") else r"(?:^|[^a-z0-9_+#.])"
+    right_boundary = r"(?:$|(?![a-z0-9_+#])(?!\.[a-z0-9]))"
+    pattern = left_boundary + re.escape(lower_term) + right_boundary
     return re.search(pattern, lower_hay, flags=re.IGNORECASE) is not None
 
 
@@ -339,16 +360,22 @@ def extract_skills_from_text(text: str, extra_candidates: list[str] | None = Non
     seen: set[str] = set()
 
     for entry in SKILL_CATALOG:
-        # Guard ultra-short aliases like "go" or "ts" or "js" against accidental Polish words
+        # Guard ultra-short aliases like "go", "ts", "js" against accidental prose words
         matched = False
         for alias in entry.aliases:
             if alias == "go":
-                # Match "Go" / "Golang" when capitalized or explicitly paired with tech context
-                if re.search(r"(?:^|[^a-zA-Z0-9_+#])Go(?:$|[^a-zA-Z0-9_+#])", text):
+                if re.search(
+                    r"(?:^|[^a-zA-Z0-9_+#.])Go(?:$|(?![a-zA-Z0-9_+#])(?!\.[a-zA-Z0-9]))",
+                    text,
+                ):
                     matched = True
                     break
-            elif alias == "ai":
-                if re.search(r"(?:^|[^a-zA-Z0-9_+#])AI(?:$|[^a-zA-Z0-9_+#])", text):
+            elif alias in ("ts", "js"):
+                upper = alias.upper()
+                if re.search(
+                    rf"(?:^|[^a-zA-Z0-9_+#.]){upper}(?:$|(?![a-zA-Z0-9_+#])(?!\.[a-zA-Z0-9]))",
+                    text,
+                ):
                     matched = True
                     break
             elif contains_term(text, alias):

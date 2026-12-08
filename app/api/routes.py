@@ -14,11 +14,11 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingRes
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.rate_limit import rate_limit_dependency
+from app.api.rate_limit import match_rate_limit_dependency, rate_limit_dependency
 from app.config import Settings, get_settings
 from app.db.models import CandidateProfileModel, CvRunModel, JobOfferModel
 from app.db.seed import get_demo_profile
-from app.db.session import get_db_session
+from app.db.session import cleanup_expired_pii, get_db_session
 from app.graph.state import CvGraphState
 from app.graph.workflow import build_cv_graph
 from app.schemas.cv import CvContent, CvGenerateRequest, CvGenerateResponse
@@ -203,7 +203,11 @@ async def parse_uploaded_pdf(file: UploadFile = File(...)) -> CandidateProfile:
         ) from exc
 
 
-@router.post("/api/offers/match", response_model=OfferMatchResponse)
+@router.post(
+    "/api/offers/match",
+    response_model=OfferMatchResponse,
+    dependencies=[Depends(match_rate_limit_dependency)],
+)
 async def match_offers(
     req: OfferMatchRequest,
     session: AsyncSession = Depends(get_db_session),
@@ -234,13 +238,16 @@ async def run_offer_sync(
             detail="Invalid X-Sync-Token header.",
         )
 
-    return await sync_eldorado_offers(
+    result = await sync_eldorado_offers(
         session=session,
         embedder=get_embedding_provider(settings),
         sitemap_url=settings.sync_sitemap_url,
         max_pages=max_pages,
         delay_seconds=settings.sync_delay_seconds,
     )
+    if settings.cv_run_retention_days > 0:
+        await cleanup_expired_pii(session, settings.cv_run_retention_days)
+    return result
 
 
 @router.post(
@@ -373,10 +380,24 @@ async def get_cv_html(
     run_row = await session.get(CvRunModel, run_id)
     if run_row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="CV run not found.")
-    return HTMLResponse(content=run_row.rendered_html, status_code=status.HTTP_200_OK)
+    return HTMLResponse(
+        content=run_row.rendered_html,
+        status_code=status.HTTP_200_OK,
+        headers={
+            "Content-Security-Policy": (
+                "default-src 'none'; style-src 'unsafe-inline'; "
+                "base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+            ),
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+        },
+    )
 
 
-@router.get("/api/cv/{run_id}/pdf")
+@router.get(
+    "/api/cv/{run_id}/pdf",
+    dependencies=[Depends(rate_limit_dependency)],
+)
 async def get_cv_pdf(
     run_id: str,
     session: AsyncSession = Depends(get_db_session),

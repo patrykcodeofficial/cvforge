@@ -13,7 +13,7 @@ from app.schemas.profile import (
     LanguageEntry,
     ProjectEntry,
 )
-from app.services.skills import SKILL_CATALOG, contains_term, skill_key, slugify
+from app.services.skills import SKILL_CATALOG, contains_term, skill_key
 
 MAX_SUMMARY_WORDS = 80
 
@@ -69,7 +69,9 @@ def _extract_catalog_skills_in_text(text: str) -> set[str]:
             # Skip very short ambiguous words inside prose checks unless exact uppercase match
             if alias in ("go", "ai", "ts", "js"):
                 if re.search(
-                    r"(?:^|[^a-zA-Z0-9_+#])" + re.escape(entry.canonical) + r"(?:$|[^a-zA-Z0-9_+#])",
+                    r"(?:^|[^a-zA-Z0-9_+#.])"
+                    + re.escape(entry.canonical)
+                    + r"(?:$|(?![a-zA-Z0-9_+#])(?!\.[a-zA-Z0-9]))",
                     text,
                 ):
                     found.add(skill_key(entry.canonical))
@@ -246,19 +248,13 @@ def apply_tailored_cv(profile: CandidateProfile, draft: TailoredCvDraft) -> CvCo
     chosen_exp = {e.id: e for e in draft.experience}
     proj_by_id = {p.id: p for p in profile.projects}
 
-    handle = slugify(profile.name)
-    email = profile.email.strip() or f"{handle.replace('-', '.')}@email.com"
+    email = profile.email.strip()
     location = (
         profile.location_en
         if draft.language == "en" and profile.location_en
         else profile.location
     )
-    links = [{"label": lnk.label, "url": lnk.url} for lnk in profile.links]
-    if not links:
-        links = [
-            {"label": "GitHub", "url": f"https://github.com/{handle}"},
-            {"label": "LinkedIn", "url": f"https://linkedin.com/in/{handle}"},
-        ]
+    links = [{"label": lnk.label, "url": lnk.url} for lnk in profile.links if lnk.url.strip()]
 
     # Map skills with canonical profile spelling
     skills = [

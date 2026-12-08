@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import math
 import re
@@ -107,6 +108,7 @@ class GeminiEmbeddingProvider:
         return self._dim
 
     async def embed(self, text: str) -> list[float]:
+        client = None
         try:
             from google import genai
             from google.genai import types
@@ -122,6 +124,12 @@ class GeminiEmbeddingProvider:
         except Exception:
             # Never fail matching if network/quota hiccups; fall back deterministically
             pass
+        finally:
+            aio_client = getattr(client, "aio", None) if client is not None else None
+            aclose = getattr(aio_client, "aclose", None)
+            if callable(aclose):
+                with contextlib.suppress(Exception):
+                    await aclose()
         return self._fallback.embed_sync(text)
 
 
