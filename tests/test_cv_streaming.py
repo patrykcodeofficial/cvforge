@@ -438,3 +438,28 @@ async def test_sse_endpoint_streams_real_partial_frames_before_complete(
     assert complete_payload["provider"] == "gemini:gemini-4-hydrogen"
     assert complete_payload["runId"]
     assert complete_payload["cv"]["headline"].startswith("Junior Python & Full-Stack Developer")
+
+
+def test_index_html_all_els_references_and_dom_ids_exist() -> None:
+    """Guard against undefined els.<key> runtime errors like missing cvSummaryBlock."""
+    import re
+    from pathlib import Path
+
+    html_path = Path(__file__).resolve().parent.parent / "app" / "static" / "index.html"
+    html = html_path.read_text(encoding="utf-8")
+    script_match = re.search(r"<script>([\s\S]*?)</script>", html)
+    assert script_match is not None
+    js = script_match.group(1)
+
+    els_match = re.search(r"const els = \{([\s\S]*?)\};", js)
+    assert els_match is not None
+
+    defined_keys = set(re.findall(r"^\s*([A-Za-z0-9_]+)\s*:", els_match.group(1), flags=re.M))
+    used_keys = set(re.findall(r"\bels\.([A-Za-z0-9_]+)", js))
+    missing_keys = sorted(used_keys - defined_keys)
+    assert missing_keys == [], f"Undefined els.* references: {missing_keys}"
+
+    html_ids = set(re.findall(r'\bid="([^"]+)"', html))
+    js_dom_ids = set(re.findall(r"getElementById\('([^']+)'\)", js))
+    missing_dom_ids = sorted(js_dom_ids - html_ids)
+    assert missing_dom_ids == [], f"Missing HTML IDs referenced in JS: {missing_dom_ids}"
