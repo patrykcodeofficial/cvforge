@@ -656,13 +656,13 @@
       100% { background-position: -100% 0; }
     }
 
-    /* Post-generation Zero-Reflow Soft-Ink Reveal on Verified A4 Sheet */
+    /* Post-generation Zero-Reflow Synchronized Ink Wave on Verified A4 Sheet */
     .cvf-a4-reveal-enter {
-      animation: cvfSheetSettle 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      animation: cvfSheetSettle 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
     }
 
     @keyframes cvfSheetSettle {
-      from { opacity: 0.42; }
+      from { opacity: 0.55; }
       to { opacity: 1; }
     }
 
@@ -677,27 +677,23 @@
       pointer-events: none;
     }
 
-    .cvf-reveal-block {
+    .cvf-ink-atom {
       opacity: 0;
-      transform: translateY(5px);
-      transition:
-        opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
-        transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
-      will-change: opacity, transform;
+      transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: opacity;
     }
 
-    .cvf-reveal-block.is-on {
+    .cvf-ink-atom.is-on {
       opacity: 1;
-      transform: translateY(0);
     }
 
     .cvf-ink-w {
       display: inline;
       opacity: 0;
-      color: #9A502D;
+      color: #8C4727;
       transition:
-        opacity 280ms cubic-bezier(0.22, 1, 0.36, 1),
-        color 420ms ease;
+        opacity 320ms cubic-bezier(0.22, 1, 0.36, 1),
+        color 460ms ease;
       will-change: opacity;
     }
 
@@ -717,10 +713,9 @@
       .cvf-a4-reveal-enter {
         animation: none;
       }
-      .cvf-reveal-block,
+      .cvf-ink-atom,
       .cvf-ink-w {
         opacity: 1 !important;
-        transform: none !important;
         color: inherit !important;
         transition: none !important;
       }
@@ -3710,126 +3705,129 @@
         const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         if (reduceMotion) return;
 
-        // Zero-reflow soft-ink reveal: pre-wrap words into inline opacity-0 spans so
-        // the A4 layout never jumps or reflows while words glide smoothly into view.
+        // Unified coordinate-synchronized soft-ink sweep:
+        // Every heading, divider, skill label, date, bullet dot, separator, and word is
+        // revealed by ONE continuous (y, x) diagonal wave — zero reflow, zero desync.
         const wordTargets = [];
-        const revealBlocks = [];
-        const seenBlocks = new Set();
-        const plan = [];
+        const wrappedSeps = [];
+        const atomEls = [];
+        const revealEls = [];
 
-        function queueBlock(el, pauseMs) {
-          if (!el || el.classList.contains('hidden') || seenBlocks.has(el)) return;
-          seenBlocks.add(el);
-          revealBlocks.push(el);
-          plan.push({ type: 'block', el: el, pauseMs: pauseMs || 45 });
-        }
-
-        function queueWords(el) {
+        function wrapWordsIn(el) {
           if (!el || el.classList.contains('hidden')) return;
           const fullText = el.textContent || '';
           if (!fullText.trim()) return;
-          const tokens = fullText.match(/\S+\s*/g) || [fullText];
-          wordTargets.push({ el: el, fullText: fullText, tokens: tokens, spans: [] });
-          plan.push({ type: 'words', target: wordTargets[wordTargets.length - 1] });
-        }
-
-        // Top-to-bottom natural reading cadence across the verified A4 sheet
-        queueWords(els.cvPreviewHeadline);
-
-        if (!els.cvSummaryBlock.classList.contains('hidden')) {
-          queueBlock(els.cvSummaryBlock, 65);
-          queueWords(els.cvPreviewSummary);
-        }
-
-        if (!els.cvSkillsBlock.classList.contains('hidden')) {
-          queueBlock(els.cvSkillsBlock, 70);
-          Array.from(els.cvPreviewSkills.querySelectorAll('.cvf-edit-skill-row')).forEach(function (row) {
-            queueBlock(row, 35);
-            queueWords(row.querySelector(':scope > span.cvf-editable'));
-          });
-        }
-
-        if (!els.cvExperienceBlock.classList.contains('hidden')) {
-          queueBlock(els.cvExperienceBlock, 75);
-          Array.from(els.cvPreviewExperience.querySelectorAll('.ats-item')).forEach(function (item) {
-            queueBlock(item.querySelector('.ats-item-head'), 45);
-            Array.from(item.querySelectorAll('.cvf-edit-li')).forEach(function (li) {
-              queueBlock(li, 28);
-              queueWords(li.querySelector(':scope > span.cvf-editable'));
-            });
-          });
-        }
-
-        if (!els.cvProjectsBlock.classList.contains('hidden')) {
-          queueBlock(els.cvProjectsBlock, 75);
-          Array.from(els.cvPreviewProjects.querySelectorAll('.ats-item')).forEach(function (item) {
-            queueBlock(item.querySelector('.ats-item-head'), 45);
-            Array.from(item.querySelectorAll('.cvf-edit-li')).forEach(function (li) {
-              queueBlock(li, 28);
-              queueWords(li.querySelector(':scope > span.cvf-editable'));
-            });
-          });
-        }
-
-        if (!els.cvEducationBlock.classList.contains('hidden')) {
-          queueBlock(els.cvEducationBlock, 75);
-          Array.from(els.cvPreviewEducation.querySelectorAll('.ats-item')).forEach(function (item) {
-            queueBlock(item, 60);
-          });
-        }
-
-        if (!els.cvLanguagesBlock.classList.contains('hidden')) {
-          queueBlock(els.cvLanguagesBlock, 70);
-        }
-
-        if (!els.cvConsentBlock.classList.contains('hidden')) {
-          queueBlock(els.cvConsentBlock, 55);
-          queueWords(els.cvConsentBlock);
-        }
-
-        if (wordTargets.length === 0 && revealBlocks.length === 0) return;
-
-        // Calculate uniform silky word cadence (~1.7s–2.6s active writing regardless of CV density)
-        let totalWords = 0;
-        wordTargets.forEach(function (t) { totalWords += t.tokens.length; });
-        const targetWritingMs = Math.max(1550, Math.min(2550, totalWords * 16));
-        const wordStepMs = totalWords > 0 ? Math.max(10, Math.min(22, targetWritingMs / totalWords)) : 14;
-
-        // Prepare DOM once before frame 0 (single DocumentFragment per target — zero layout shift)
-        revealBlocks.forEach(function (el) {
-          el.classList.remove('is-on');
-          el.classList.add('cvf-reveal-block');
-        });
-
-        wordTargets.forEach(function (t) {
+          const tokens = fullText.match(/\s*\S+\s*/g) || [fullText];
           const frag = document.createDocumentFragment();
-          t.tokens.forEach(function (tok) {
+          const spans = [];
+          tokens.forEach(function (tok) {
             const sp = document.createElement('span');
             sp.className = 'cvf-ink-w';
             sp.textContent = tok;
-            t.spans.push(sp);
+            spans.push(sp);
+            revealEls.push(sp);
             frag.appendChild(sp);
           });
-          t.el.textContent = '';
-          t.el.appendChild(frag);
+          el.textContent = '';
+          el.appendChild(frag);
+          wordTargets.push({ el: el, fullText: fullText });
+        }
+
+        function wrapDirectTextSeparators(parentEl) {
+          if (!parentEl) return;
+          Array.from(parentEl.childNodes).forEach(function (node) {
+            if (node.nodeType === 3 && node.nodeValue && node.nodeValue.trim()) {
+              const sp = document.createElement('span');
+              sp.className = 'cvf-ink-w';
+              sp.textContent = node.nodeValue;
+              parentEl.replaceChild(sp, node);
+              wrappedSeps.push({ span: sp, textNode: node });
+              revealEls.push(sp);
+            }
+          });
+        }
+
+        function registerAtom(el) {
+          if (!el || el.classList.contains('hidden')) return;
+          el.classList.remove('is-on');
+          el.classList.add('cvf-ink-atom');
+          atomEls.push(el);
+          revealEls.push(el);
+        }
+
+        // Headline + every visible CV section below candidate name/contact
+        wrapWordsIn(els.cvPreviewHeadline);
+
+        const sections = [
+          els.cvSummaryBlock,
+          els.cvSkillsBlock,
+          els.cvExperienceBlock,
+          els.cvProjectsBlock,
+          els.cvEducationBlock,
+          els.cvLanguagesBlock
+        ].filter(function (s) { return s && !s.classList.contains('hidden'); });
+
+        sections.forEach(function (sec) {
+          const heading = sec.querySelector(':scope > h2');
+          if (heading) registerAtom(heading);
+
+          Array.from(sec.querySelectorAll('.cvf-edit-li')).forEach(function (li) {
+            registerAtom(li);
+          });
+          Array.from(sec.querySelectorAll('.cvf-edit-skill-row, .ats-row > p')).forEach(wrapDirectTextSeparators);
+          if (sec === els.cvLanguagesBlock) {
+            wrapDirectTextSeparators(els.cvPreviewLanguages);
+          }
+          Array.from(sec.querySelectorAll('.cvf-editable')).forEach(wrapWordsIn);
         });
 
-        // Build monotonic GPU-only reveal timeline
-        const timeline = [];
-        let cursorMs = 50;
-        plan.forEach(function (step) {
-          if (step.type === 'block') {
-            timeline.push({ at: cursorMs, el: step.el });
-            cursorMs += step.pauseMs;
-          } else {
-            step.target.spans.forEach(function (sp) {
-              timeline.push({ at: cursorMs, el: sp });
-              cursorMs += wordStepMs;
-            });
-            cursorMs += 26;
-          }
+        if (!els.cvConsentBlock.classList.contains('hidden')) {
+          wrapWordsIn(els.cvConsentBlock);
+        }
+
+        if (revealEls.length === 0) return;
+
+        // Single batch layout read: place every heading, bullet, and word on ONE continuous (y, x) wave
+        const sheetRect = els.cvA4Sheet.getBoundingClientRect();
+        const contentLeft = sheetRect.left + 40;
+        const contentWidth = Math.max(1, sheetRect.width - 80);
+        const measured = [];
+        let minY = Infinity;
+        let maxY = -Infinity;
+
+        revealEls.forEach(function (el) {
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 && rect.height === 0) return;
+          if (rect.top < minY) minY = rect.top;
+          if (rect.top > maxY) maxY = rect.top;
+          measured.push({ el: el, top: rect.top, left: rect.left });
         });
-        const totalDurationMs = cursorMs + 340;
+
+        if (measured.length === 0) {
+          wordTargets.forEach(function (t) { t.el.textContent = t.fullText; });
+          wrappedSeps.forEach(function (s) {
+            if (s.span.parentNode) s.span.parentNode.replaceChild(s.textNode, s.span);
+          });
+          atomEls.forEach(function (el) { el.classList.remove('cvf-ink-atom', 'is-on'); });
+          return;
+        }
+
+        const spanY = Math.max(1, maxY - minY);
+        const sweepMs = Math.max(1350, Math.min(1850, Math.round(spanY * 2.45)));
+        const lineTiltMs = 260;
+
+        const timeline = measured.map(function (m) {
+          const yNorm = Math.max(0, Math.min(1, (m.top - minY) / spanY));
+          const xNorm = Math.max(0, Math.min(1, (m.left - contentLeft) / contentWidth));
+          return {
+            el: m.el,
+            at: Math.round(yNorm * sweepMs + xNorm * lineTiltMs)
+          };
+        });
+        timeline.sort(function (a, b) { return a.at - b.at; });
+
+        const lastAt = timeline[timeline.length - 1].at;
+        const totalDurationMs = lastAt + 380;
 
         state.cvTyping = true;
         els.cvA4Sheet.classList.add('cvf-a4-typing', 'cvf-a4-reveal-enter');
@@ -3837,7 +3835,7 @@
         els.cvEditStatus.textContent = 'Składanie CV… (kliknij arkusz, aby pominąć)';
         els.cvEditStatus.className = 'text-xs text-[#B85628] font-medium';
 
-        // Flush initial opacity:0 state once so every CSS transition eases smoothly from frame 1
+        // Flush initial opacity:0 state once so every CSS transition starts smoothly on frame 1
         void els.cvA4Sheet.offsetHeight;
 
         function cleanup() {
@@ -3848,8 +3846,13 @@
           wordTargets.forEach(function (t) {
             t.el.textContent = t.fullText;
           });
-          revealBlocks.forEach(function (el) {
-            el.classList.remove('cvf-reveal-block', 'is-on');
+          wrappedSeps.forEach(function (s) {
+            if (s.span.parentNode) {
+              s.span.parentNode.replaceChild(s.textNode, s.span);
+            }
+          });
+          atomEls.forEach(function (el) {
+            el.classList.remove('cvf-ink-atom', 'is-on');
           });
           state.cvTyping = false;
           els.cvA4Sheet.classList.remove('cvf-a4-typing', 'cvf-a4-reveal-enter');
