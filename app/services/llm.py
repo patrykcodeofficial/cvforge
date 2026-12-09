@@ -102,10 +102,11 @@ class LocalTemplateLlmProvider:
         lang: CvLanguage = offer.language
         is_en = lang == "en"
 
-        # Detect whether retry feedback requests a tighter 1-page layout
+        # Detect whether retry feedback requests a tighter 1-page layout (do not chop bullets on non-overflow retries)
         feedback_text = " ".join(feedback).lower()
-        needs_compact = attempt > 1 or ("page" in feedback_text or "1 page" in feedback_text or "fill" in feedback_text)
-        extra_compact = attempt >= 3
+        page_overflow = any(w in feedback_text for w in ("page", "1 page", "fill", "overflow"))
+        needs_compact = page_overflow
+        extra_compact = page_overflow and attempt >= 3
 
         # Allowed profile sets for safe phrasing
         profile_dump_str = json.dumps(profile.model_dump(), ensure_ascii=False)
@@ -131,30 +132,30 @@ class LocalTemplateLlmProvider:
         if is_en:
             role_ctx = f"the {safe_role} role" if safe_role else "this role"
             if extra_compact:
-                summary = f"{candidate_role} experienced in {stack_phrase}, structured for {role_ctx}."
+                summary = f"As a {candidate_role}, I build solutions with {stack_phrase}, tailored to {role_ctx}."
             else:
                 sec = (
-                    f" Additional verified skills include {', '.join(evidence.secondary_skills[:3])}."
+                    f" I also work with {', '.join(evidence.secondary_skills[:3])}."
                     if evidence.secondary_skills
-                    else " Focused on maintainable implementation and measurable product delivery."
+                    else " I focus on maintainable implementation and measurable product delivery."
                 )
                 summary = (
-                    f"{candidate_role} with hands-on experience in {stack_phrase}, "
-                    f"prioritized for {role_ctx}.{sec}"
+                    f"As a {candidate_role}, I build software with {stack_phrase}, "
+                    f"bringing practical experience aligned with {role_ctx}.{sec}"
                 )
         else:
             role_ctx = f"wymagań stanowiska {safe_role}" if safe_role else "kluczowych wymagań tej oferty"
             if extra_compact:
-                summary = f"{candidate_role} z doświadczeniem w {stack_phrase}, dopasowanym do {role_ctx}."
+                summary = f"Jako {candidate_role} tworzę rozwiązania w {stack_phrase}, dopasowane do {role_ctx}."
             else:
                 sec = (
-                    f" Pozostałe potwierdzone kompetencje: {', '.join(evidence.secondary_skills[:3])}."
+                    f" Na co dzień pracuję również z {', '.join(evidence.secondary_skills[:3])}."
                     if evidence.secondary_skills
-                    else " Nacisk na czytelny kod, stabilne wdrożenia i mierzalne rezultaty."
+                    else " Skupiam się na czytelnym kodzie, stabilnych wdrożeniach i mierzalnych rezultatach."
                 )
                 summary = (
-                    f"{candidate_role} z praktycznym doświadczeniem w {stack_phrase}, "
-                    f"uporządkowanym pod kątem {role_ctx}.{sec}"
+                    f"Jako {candidate_role} rozwijam aplikacje w {stack_phrase} — "
+                    f"swoje doświadczenie uporządkowałem pod kątem {role_ctx}.{sec}"
                 )
 
         # Skill groups (strictly profile skills, matched first, plain ATS lines)
@@ -443,6 +444,17 @@ class GeminiLlmProvider:
             ensure_ascii=False,
         )
 
+        voice_rule = (
+            "8. FIRST-PERSON VOICE (EN): Write `summary` in crisp 1st-person active voice "
+            "(e.g. 'As a ..., I build...', 'I develop...') and start EVERY highlight in `experience` and `projects` "
+            "with a concrete past-tense active verb ('Built...', 'Integrated...', 'Designed...'), avoiding passive or nominal phrasing.\n"
+            if offer.language == "en"
+            else "8. FIRST-PERSON VOICE (PL): Write `summary` and EVERY highlight in `experience` and `projects` "
+            "in natural Polish 1st-person active voice (e.g. 'Tworzę aplikacje...', 'Budowałem modularne komponenty...', "
+            "'Zintegrowałem widoki...', 'Zaprojektowałem backend...'). NEVER use impersonal/nominal phrases like "
+            "'Budowa komponentów', 'Integracja widoków', 'Wersjonowanie kodu' or 3rd-person style.\n"
+        )
+
         return (
             "You are a strict, zero-hallucination ATS CV editor.\n"
             f"Target CV language: {offer.language} — set output `language` to \"{offer.language}\" and write ALL prose in this language.\n"
@@ -457,6 +469,7 @@ class GeminiLlmProvider:
             "NEVER invent or calculate ANY numbers or durations (do NOT write '3 months' or '2 years' computed from dates; only reuse numbers already written verbatim in candidate_profile).\n"
             "6. NO GENERIC FILLER: Avoid 'passionate', 'results-driven', 'results-oriented', 'successfully', 'team player', 'self-motivated', 'hardworking', 'synergy', 'pasjonat', 'skutecznie', 'komunikatywny'.\n"
             "7. CONCISE 1-PAGE FIT: Keep `summary` to 2-3 concrete sentences (max 80 words) and set `consent` to null unless a consent clause is explicitly required.\n"
+            f"{voice_rule}"
             f"{feedback_block}\n"
             f"candidate_profile:\n{profile_json}\n\n"
             f"job_offer:\n{offer_json}\n"

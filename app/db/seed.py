@@ -308,8 +308,8 @@ def get_demo_profile() -> CandidateProfile:
         location_en="Warsaw, Poland",
         role="Junior Full-Stack & AI Developer",
         summary=(
-            "Junior Full-Stack & AI Developer z doświadczeniem komercyjnym w React, TypeScript i Tailwind CSS "
-            "oraz projektowym w Python, FastAPI, PostgreSQL i MCP."
+            "Jako Junior Full-Stack & AI Developer tworzę aplikacje webowe w React, TypeScript i Tailwind CSS "
+            "oraz rozwijam backend w Python, FastAPI, PostgreSQL i MCP."
         ),
         links=[
             LinkEntry(label="GitHub", url="https://github.com/patryk-kowalski"),
@@ -336,8 +336,8 @@ def get_demo_profile() -> CandidateProfile:
                 end="2025-09",
                 dates_display="06.2025 – 09.2025",
                 highlights=[
-                    "Budowa modularnych komponentów UI w React, TypeScript i Tailwind CSS dla panelu klienta SaaS.",
-                    "Integracja widoków z backendem przez REST API i optymalizacja renderowania list (-28% czasu ładowania).",
+                    "Budowałem modularne komponenty UI w React, TypeScript i Tailwind CSS dla panelu klienta SaaS.",
+                    "Zintegrowałem widoki z backendem przez REST API i zoptymalizowałem renderowanie list (-28% czasu ładowania).",
                 ],
                 highlights_en=[
                     "Built modular SaaS dashboard UI components using React, TypeScript, and Tailwind CSS.",
@@ -354,8 +354,8 @@ def get_demo_profile() -> CandidateProfile:
                 url="https://github.com/patryk-kowalski/jobnow",
                 dates="2025",
                 highlights=[
-                    "Backend w Python, FastAPI i PostgreSQL z serwerem MCP do strukturalnego dopasowywania profilu do ogłoszeń.",
-                    "Wersjonowanie kodu w Git oraz lekki interfejs przeglądu ofert w React i TypeScript.",
+                    "Zaprojektowałem backend w Python, FastAPI i PostgreSQL z serwerem MCP do strukturalnego dopasowywania profilu do ogłoszeń.",
+                    "Stworzyłem lekki interfejs przeglądu ofert w React i TypeScript oraz prowadziłem wersjonowanie kodu w Git.",
                 ],
                 highlights_en=[
                     "Built a Python, FastAPI, and PostgreSQL backend with an MCP server for structured profile-to-offer matching.",
