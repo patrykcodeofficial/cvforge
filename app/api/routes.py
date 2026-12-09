@@ -637,6 +637,7 @@ async def get_cv_pdf(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="CV run not found.")
         rendered_html = run_row.rendered_html
         cv_json = run_row.cv_json
+        offer_company = (run_row.offer_company or "").strip()
 
     pdf_bytes = await render_pdf_bytes_async(rendered_html)
     if pdf_bytes is None:
@@ -657,7 +658,11 @@ async def get_cv_pdf(
         basics = cv_json.get("basics")
         if isinstance(basics, dict):
             name = str(basics.get("name", ""))
-    filename = f"CV_{slugify(name or 'cv')}_A4.pdf"
+    company_slug = ""
+    if offer_company and offer_company.lower() not in ("unknown company", "własna oferta", "wlasna oferta"):
+        company_slug = slugify(offer_company, fallback="")[:48].strip("-")
+    base_slug = slugify(name or "cv")
+    filename = f"CV_{base_slug}_{company_slug}.pdf" if company_slug else f"CV_{base_slug}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

@@ -60,6 +60,7 @@ class TailoredCvDraft(BaseModel):
     education: list[EducationTranslation] | None = None
     languages: list[LanguageTranslation] | None = None
     consent: str | None = None
+    application_message: str | None = None
 
 
 class CvBasics(BaseModel):
@@ -83,6 +84,7 @@ class CvContent(BaseModel):
     education: list[EducationEntry] = Field(..., max_length=10)
     languages: list[LanguageEntry] = Field(..., max_length=10)
     consent: str | None = Field(default=None, max_length=600)
+    application_message: str | None = Field(default=None, max_length=1200)
 
 
 class CvGenerateRequest(BaseModel):

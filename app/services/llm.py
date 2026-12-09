@@ -295,7 +295,8 @@ def build_cv_prompt(
             '"skills":[{"name":"plain technical category","skills":["verbatim profile skills"]}],'
             '"experience":[{"id":"exact profile exp id","highlights":["..."],"location":"string|null"}],'
             '"projects":[{"id":"exact profile proj id","highlights":["..."],"description":"string|null"}],'
-            '"education":null,"languages":null,"consent":null}\n'
+            '"education":null,"languages":null,"consent":null,'
+            '"application_message":"3-4 sentence recruiter intro message in target language (max 85 words)"}\n'
         )
 
     return (
@@ -313,6 +314,7 @@ def build_cv_prompt(
         "NEVER invent or compute numbers/durations (reuse ONLY numbers verbatim in `candidate_profile`).\n"
         "6. NO CLICHÉS: No 'passionate', 'results-driven', 'successfully', 'team player', 'synergy', 'pasjonat', 'skutecznie', 'komunikatywny'.\n"
         "7. 1-PAGE FIT: Keep `summary` <= 80 words; set `consent` to null unless required.\n"
+        "8. APPLICATION MESSAGE: Write `application_message` as a natural, friendly, concrete 3-4 sentence intro message to the recruiter (max 85 words, 1st-person, ready to paste in a job form/email, highlighting relevant verified work from `candidate_profile`). Obey rules 5 and 6 strictly.\n"
         f"{schema_block}"
         f"{feedback_block}\n"
         f"candidate_profile:\n{profile_json}\n\n"
@@ -472,6 +474,33 @@ class LocalTemplateLlmProvider:
 
         consent = offer.consent_clause if offer.consent_clause else None
 
+        allowed_skill_keys = {skill_key(s) for s in profile.skills if s.strip()}
+        safe_offer_title = _sanitize_offer_context(offer.title, allowed_skill_keys, set())
+        if is_en:
+            role_part = f"the {safe_offer_title} position" if safe_offer_title else "this role"
+            proj_part = (
+                f" Recently I also built {profile.projects[0].name}."
+                if profile.projects
+                else ""
+            )
+            application_message = (
+                f"Hello, I'm applying for {role_part}. "
+                f"I work with {stack_phrase} and focus on shipping clean, maintainable solutions.{proj_part} "
+                "I'd be glad to share more details during an interview — my CV is attached."
+            )
+        else:
+            role_part = f"stanowisko {safe_offer_title}" if safe_offer_title else "oferowane stanowisko"
+            proj_part = (
+                f" Rozwijam też własne projekty, m.in. {profile.projects[0].name}."
+                if profile.projects
+                else ""
+            )
+            application_message = (
+                f"Dzień dobry, przesyłam zgłoszenie na {role_part}. "
+                f"Na co dzień tworzę rozwiązania w {stack_phrase}.{proj_part} "
+                "Chętnie opowiem więcej o moim doświadczeniu podczas rozmowy — w załączniku przesyłam CV."
+            )
+
         return TailoredCvDraft(
             language=lang,
             headline=headline,
@@ -482,6 +511,7 @@ class LocalTemplateLlmProvider:
             education=education_tr,
             languages=languages_tr,
             consent=consent,
+            application_message=application_message,
         )
 
 

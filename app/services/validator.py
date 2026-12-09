@@ -17,6 +17,7 @@ from app.schemas.profile import (
 from app.services.skills import SKILL_CATALOG, contains_term, is_jest_tech_mention, skill_key
 
 MAX_SUMMARY_WORDS = 80
+MAX_APPLICATION_MESSAGE_WORDS = 110
 
 GENERIC_PHRASES: tuple[str, ...] = (
     "passionate",
@@ -328,6 +329,16 @@ def validate_tailored_cv(
         problems.append(f"skills: {len(draft.skills)} groups, allowed at most 12")
     if draft.consent and len(draft.consent) > 600:
         problems.append(f"consent: {len(draft.consent)} chars, allowed at most 600")
+    if draft.application_message:
+        if len(draft.application_message) > 1200:
+            problems.append(
+                f"application_message: {len(draft.application_message)} chars, allowed at most 1200"
+            )
+        msg_words = [w for w in draft.application_message.split() if w]
+        if len(msg_words) > MAX_APPLICATION_MESSAGE_WORDS:
+            problems.append(
+                f"application_message: {len(msg_words)} words, allowed at most {MAX_APPLICATION_MESSAGE_WORDS}"
+            )
     if draft.languages:
         for idx, lg in enumerate(draft.languages):
             if len(lg.name) > 64 or len(lg.level) > 64:
@@ -377,6 +388,8 @@ def validate_tailored_cv(
         ("headline", draft.headline, True),
         ("summary", draft.summary, True),
     ]
+    if draft.application_message and draft.application_message.strip():
+        checked_texts.append(("application_message", draft.application_message, True))
     for group in draft.skills:
         checked_texts.append((f'skill group "{group.name}"', group.name, False))
     for exp_item in draft.experience:
@@ -701,4 +714,9 @@ def apply_tailored_cv(
         education=materialized_edu[:10],
         languages=materialized_langs[:10],
         consent=draft.consent.strip()[:600] if draft.consent and draft.consent.strip() else None,
+        application_message=(
+            draft.application_message.strip()[:1200]
+            if draft.application_message and draft.application_message.strip()
+            else None
+        ),
     )

@@ -363,3 +363,32 @@ def test_english_cv_translates_polish_experience_location_to_remote() -> None:
     )
     cv_pl_loc = apply_tailored_cv(profile, draft_pl_loc)
     assert cv_pl_loc.experience[0].location == "Remote"
+
+
+def test_application_message_validated_strictly_and_materialized() -> None:
+    profile = get_demo_profile()
+    clean_draft = _valid_draft().model_copy(
+        update={
+            "application_message": (
+                "Dzień dobry, przesyłam CV na stanowisko Fullstack Developer. "
+                "Na co dzień pracuję z React, TypeScript, Python i FastAPI oraz rozwijam narzędzia oparte o MCP."
+            )
+        }
+    )
+    assert validate_tailored_cv(profile, clean_draft) == []
+    cv = apply_tailored_cv(profile, clean_draft)
+    assert cv.application_message is not None
+    assert "MCP" in cv.application_message
+
+    hallucinated_msg = _valid_draft().model_copy(
+        update={
+            "application_message": (
+                "Jestem pasjonatem programowania z 4 latami doświadczenia w Dockerze i Kubernetes."
+            )
+        }
+    )
+    errors = validate_tailored_cv(profile, hallucinated_msg)
+    assert any("application_message:" in e and "docker" in e for e in errors)
+    assert any("application_message:" in e and "kubernetes" in e for e in errors)
+    assert any("application_message:" in e and '"4"' in e for e in errors)
+    assert any("application_message:" in e and "pasjonat" in e for e in errors)

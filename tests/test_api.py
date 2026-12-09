@@ -244,6 +244,8 @@ async def test_sync_cv_generation_and_html_and_pdf_endpoints(client: AsyncClient
     assert gen["validation_errors"] == []
     assert "@page { size: A4; margin: 15mm; }" in gen["html"]
     assert "Patryk Mikołajczak" in gen["html"]
+    assert gen["cv"]["application_message"]
+    assert gen["cv"]["application_message"] not in gen["html"]  # recruiter message stays off the A4 CV sheet
 
     run_id = gen["run_id"]
     html_resp = await client.get(f"/api/cv/{run_id}/html")
@@ -257,6 +259,7 @@ async def test_sync_cv_generation_and_html_and_pdf_endpoints(client: AsyncClient
     if pdf_resp.status_code == 200:
         assert pdf_resp.headers["content-type"] == "application/pdf"
         assert pdf_resp.content.startswith(b"%PDF")
+        assert "_A4.pdf" not in pdf_resp.headers.get("content-disposition", "")
     else:
         assert pdf_resp.json()["fallback"] == "window.print"
 

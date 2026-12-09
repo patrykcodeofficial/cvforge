@@ -308,3 +308,37 @@ async def test_hydrate_missing_offer_dates_caches_posted_at_and_apply_url(
         assert saved.posted_at is not None
         assert saved.apply_url == "https://czyjesteldorado.pl/redirect/AbCdEf123456"
         assert saved.source == "justjoin.it"
+
+
+@pytest.mark.asyncio
+async def test_pdf_download_filename_uses_company_name_instead_of_a4(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _fake_pdf(_html: str) -> bytes:
+        return b"%PDF-1.4\n%%EOF\n"
+
+    monkeypatch.setattr(routes, "render_pdf_bytes_async", _fake_pdf)
+    demo = (await client.get("/api/profile/demo")).json()
+    matches = (
+        await client.post(
+            "/api/offers/match",
+            json={"skills": demo["skills"], "role": demo["role"], "limit": 1},
+        )
+    ).json()
+    offer = matches["matches"][0]["offer"]
+
+    gen = (
+        await client.post(
+            "/api/cv/generate",
+            json={"profile": demo, "offer_id": offer["id"], "language": "auto"},
+        )
+    ).json()
+    assert gen["cv"]["application_message"]
+
+    pdf_res = await client.get(f"/api/cv/{gen['run_id']}/pdf")
+    assert pdf_res.status_code == 200
+    cd = pdf_res.headers.get("content-disposition", "")
+    assert "_A4.pdf" not in cd
+    assert "CV_patryk-mikolajczak_" in cd
+    assert ".pdf" in cd
