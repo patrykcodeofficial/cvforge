@@ -8,6 +8,8 @@ A full-Python **ATS CV tailoring studio and hybrid IT job matcher** built with *
 
 Upload an existing PDF resume or enter your profile manually, rank **16k+ real Polish IT job offers** via 2-stage hybrid lexical + vector search, inspect full offer descriptions (with direct portal redirect), and generate a verified, strictly single-page monochrome ATS A4 CV in Polish or English — with inline A4 editing and server-side WeasyPrint PDF export.
 
+![cvforge live demo — hybrid IT offer matching and verified 1-page ATS CV studio](docs/cvforge-demo.gif)
+
 ## Why cvforge
 
 Most AI resume generators silently invent skills, exaggerate metrics, leak robotic meta-commentary (*"tailored to this offer"*), or spill onto page two. `cvforge` treats the candidate profile as an immutable source of truth and enforces factual accuracy in deterministic Python code inside a stateful **LangGraph** verification loop:
