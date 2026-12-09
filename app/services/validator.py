@@ -470,6 +470,49 @@ def _sort_newest_first(items: list[Any]) -> list[Any]:
     return [item for _, item in indexed]
 
 
+_PL_LOCATION_TO_EN: dict[str, str] = {
+    "zdalnie": "Remote",
+    "praca zdalna": "Remote",
+    "hybryda": "Hybrid",
+    "hybrydowo": "Hybrid",
+    "stacjonarnie": "On-site",
+    "warszawa": "Warsaw",
+    "kraków": "Krakow",
+    "krakow": "Krakow",
+    "wrocław": "Wroclaw",
+    "wroclaw": "Wroclaw",
+    "gdańsk": "Gdansk",
+    "gdansk": "Gdansk",
+    "poznań": "Poznan",
+    "poznan": "Poznan",
+    "łódź": "Lodz",
+    "lodz": "Lodz",
+    "polska": "Poland",
+}
+
+
+def _resolve_experience_location(
+    orig: ExperienceEntry,
+    chosen_location: str | None,
+    language: str,
+) -> str | None:
+    """Resolve canonical experience location, translating Polish work-mode/city words in EN CVs."""
+    if not orig.location:
+        return None
+    if language == "en":
+        if chosen_location and chosen_location.strip():
+            cleaned = chosen_location.strip()
+            mapped = _PL_LOCATION_TO_EN.get(cleaned.lower())
+            if mapped:
+                return mapped[:120]
+            return cleaned[:120]
+        if orig.location_en:
+            return orig.location_en[:120]
+        mapped_orig = _PL_LOCATION_TO_EN.get(orig.location.strip().lower())
+        return (mapped_orig or orig.location)[:120]
+    return (chosen_location.strip() if chosen_location and chosen_location.strip() else orig.location)[:120]
+
+
 def apply_tailored_cv(
     profile: CandidateProfile,
     draft: TailoredCvDraft,
@@ -525,7 +568,14 @@ def apply_tailored_cv(
                     else orig.highlights
                 )
             ][:15]
-            materialized_exp.append(orig.model_copy(update={"highlights": fallback_hl}))
+            materialized_exp.append(
+                orig.model_copy(
+                    update={
+                        "highlights": fallback_hl,
+                        "location": _resolve_experience_location(orig, None, draft.language),
+                    }
+                )
+            )
             continue
         clean_hl = [
             (h.strip()[:400] if clamp_highlights else h.strip())
@@ -536,7 +586,7 @@ def apply_tailored_cv(
             orig.model_copy(
                 update={
                     "highlights": clean_hl,
-                    "location": chosen.location[:120] if (chosen.location and orig.location) else orig.location,
+                    "location": _resolve_experience_location(orig, chosen.location, draft.language),
                 }
             )
         )

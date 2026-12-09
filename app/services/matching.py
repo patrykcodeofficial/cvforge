@@ -46,13 +46,25 @@ def clear_match_cache() -> None:
     _PG_MATCH_CACHE.clear()
 
 
+def _normalize_requested_seniorities(seniorities: list[str] | None) -> frozenset[str] | None:
+    """Return normalized seniority filter set, or None when unfiltered (empty or all 3 levels)."""
+    if not seniorities:
+        return None
+    valid = frozenset(s.strip().lower() for s in seniorities if s and s.strip().lower() in _SENIORITY_LEVELS)
+    if not valid or len(valid) >= len(_SENIORITY_LEVELS):
+        return None
+    return valid
+
+
 def _make_match_cache_key(bind_id: int, request: OfferMatchRequest) -> tuple[Any, ...]:
     norm_skills = tuple(sorted({skill_key(s) for s in request.skills if s.strip()}))
+    norm_seniorities = tuple(sorted(_normalize_requested_seniorities(request.seniorities) or ()))
     return (
         bind_id,
         request.role.strip().lower(),
         norm_skills,
         request.summary.strip().lower()[:600],
+        norm_seniorities,
     )
 
 
@@ -198,6 +210,34 @@ _JUNIOR_RE = re.compile(
 _MID_RE = re.compile(r"\b(?:mid|middle|regular|intermediate|medior)\b")
 
 _SENIORITY_LEVELS: dict[str, int] = {"junior": 0, "mid": 1, "senior": 2}
+
+_SENIORITY_DB_VALUES: dict[str, tuple[str, ...]] = {
+    "junior": ("junior", "intern", "internship", "trainee", "entry", "entry-level", "graduate", "staz", "staż"),
+    "mid": ("mid", "middle", "regular", "intermediate", "medior"),
+    "senior": (
+        "senior",
+        "lead",
+        "tech lead",
+        "team lead",
+        "principal",
+        "staff",
+        "expert",
+        "architect",
+        "manager",
+        "head",
+        "director",
+        "c-level",
+    ),
+}
+
+
+def _seniority_db_values_for(selected: frozenset[str] | None) -> tuple[str, ...] | None:
+    if not selected:
+        return None
+    values: list[str] = []
+    for level in sorted(selected):
+        values.extend(_SENIORITY_DB_VALUES.get(level, ()))
+    return tuple(values) or None
 
 
 def _normalize_role_phrase(text: str) -> str:
@@ -382,6 +422,7 @@ def build_pg_lexical_candidate_stmt(
     skill_terms: list[str],
     query_vec: list[float] | None,
     limit: int = PG_CANDIDATE_POOL_PER_CHANNEL,
+    seniority_values: tuple[str, ...] | None = None,
 ) -> Any:
     """Build Stage-1 Channel A (JSONB GIN `?|` ordered by exact skill overlap count)."""
     terms_arr = cast(skill_terms, postgresql.ARRAY(Text))
@@ -396,41 +437,40 @@ def build_pg_lexical_candidate_stmt(
     )
     if query_vec:
         dist_expr = JobOfferModel.embedding.cosine_distance(query_vec)
-        return (
-            select(*_LIGHTWEIGHT_OFFER_COLUMNS, dist_expr.label("distance"))
-            .where(gin_filter)
-            .order_by(overlap_count.desc(), dist_expr.asc(), JobOfferModel.id.desc())
-            .limit(limit)
-        )
-    return (
-        select(*_LIGHTWEIGHT_OFFER_COLUMNS, literal(None, type_=Float).label("distance"))
-        .where(gin_filter)
-        .order_by(overlap_count.desc(), JobOfferModel.id.desc())
-        .limit(limit)
-    )
+        stmt = select(*_LIGHTWEIGHT_OFFER_COLUMNS, dist_expr.label("distance")).where(gin_filter)
+        if seniority_values:
+            stmt = stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_values))
+        return stmt.order_by(overlap_count.desc(), dist_expr.asc(), JobOfferModel.id.desc()).limit(limit)
+    stmt = select(*_LIGHTWEIGHT_OFFER_COLUMNS, literal(None, type_=Float).label("distance")).where(gin_filter)
+    if seniority_values:
+        stmt = stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_values))
+    return stmt.order_by(overlap_count.desc(), JobOfferModel.id.desc()).limit(limit)
 
 
 def build_pg_vector_candidate_stmt(
     query_vec: list[float],
     limit: int = PG_CANDIDATE_POOL_PER_CHANNEL,
+    seniority_values: tuple[str, ...] | None = None,
 ) -> Any:
     """Build Stage-1 Channel B (pgvector HNSW `<=>` vector candidate query without description)."""
     dist_expr = JobOfferModel.embedding.cosine_distance(query_vec)
-    return (
-        select(*_LIGHTWEIGHT_OFFER_COLUMNS, dist_expr.label("distance"))
-        .where(JobOfferModel.embedding.is_not(None))
-        .order_by(dist_expr)
-        .limit(limit)
+    stmt = select(*_LIGHTWEIGHT_OFFER_COLUMNS, dist_expr.label("distance")).where(
+        JobOfferModel.embedding.is_not(None)
     )
+    if seniority_values:
+        stmt = stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_values))
+    return stmt.order_by(dist_expr).limit(limit)
 
 
-def build_pg_fallback_candidate_stmt(limit: int = PG_CANDIDATE_POOL_PER_CHANNEL) -> Any:
+def build_pg_fallback_candidate_stmt(
+    limit: int = PG_CANDIDATE_POOL_PER_CHANNEL,
+    seniority_values: tuple[str, ...] | None = None,
+) -> Any:
     """Build Stage-1 fallback query when neither skills nor query text are provided."""
-    return (
-        select(*_LIGHTWEIGHT_OFFER_COLUMNS, literal(None, type_=Float).label("distance"))
-        .order_by(JobOfferModel.id.desc())
-        .limit(limit)
-    )
+    stmt = select(*_LIGHTWEIGHT_OFFER_COLUMNS, literal(None, type_=Float).label("distance"))
+    if seniority_values:
+        stmt = stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_values))
+    return stmt.order_by(JobOfferModel.id.desc()).limit(limit)
 
 
 def _offer_to_schema(model: JobOfferModel | _OfferCandidate) -> JobOfferOut:
@@ -522,15 +562,18 @@ async def match_job_offers(
     expanded_user_keys = expand_implied_skills(request.skills)
     role_tokens = _extract_role_tokens(request.role)
     candidate_seniority = _infer_candidate_seniority(request.role, request.summary)
+    selected_seniorities = _normalize_requested_seniorities(request.seniorities)
+    seniority_db_values = _seniority_db_values_for(selected_seniorities)
 
     rows_with_semantic: list[tuple[JobOfferModel | _OfferCandidate, float]] = []
     has_nonzero_query = bool(query_vec) and any(v != 0.0 for v in query_vec)
     total_offers = 0
 
     if dialect_name == "postgresql":
-        total_offers = int(
-            (await session.scalar(select(func.count()).select_from(JobOfferModel))) or 0
-        )
+        count_stmt = select(func.count()).select_from(JobOfferModel)
+        if seniority_db_values:
+            count_stmt = count_stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_db_values))
+        total_offers = int((await session.scalar(count_stmt)) or 0)
         if total_offers == 0 or effective_limit <= 0:
             return OfferMatchResponse(
                 total_offers=total_offers,
@@ -571,6 +614,7 @@ async def match_job_offers(
                 skill_terms=direct_terms,
                 query_vec=query_vec if has_nonzero_query else None,
                 limit=PG_CANDIDATE_POOL_PER_CHANNEL,
+                seniority_values=seniority_db_values,
             )
             _merge_rows(list((await session.execute(stmt_lex)).all()))
 
@@ -580,6 +624,7 @@ async def match_job_offers(
                     skill_terms=expanded_terms,
                     query_vec=query_vec if has_nonzero_query else None,
                     limit=PG_CANDIDATE_POOL_PER_CHANNEL,
+                    seniority_values=seniority_db_values,
                 )
                 _merge_rows(list((await session.execute(stmt_lex_exp)).all()))
 
@@ -587,16 +632,26 @@ async def match_job_offers(
             stmt_vec = build_pg_vector_candidate_stmt(
                 query_vec=query_vec,
                 limit=PG_CANDIDATE_POOL_PER_CHANNEL,
+                seniority_values=seniority_db_values,
             )
             _merge_rows(list((await session.execute(stmt_vec)).all()))
 
         if not direct_terms and not has_nonzero_query:
-            stmt_fb = build_pg_fallback_candidate_stmt(limit=PG_CANDIDATE_POOL_PER_CHANNEL)
+            stmt_fb = build_pg_fallback_candidate_stmt(
+                limit=PG_CANDIDATE_POOL_PER_CHANNEL,
+                seniority_values=seniority_db_values,
+            )
             _merge_rows(list((await session.execute(stmt_fb)).all()))
 
         rows_with_semantic = list(candidates_by_id.values())
     else:
         offers = list((await session.scalars(select(JobOfferModel))).all())
+        if selected_seniorities:
+            offers = [
+                offer_row
+                for offer_row in offers
+                if _infer_offer_seniority(offer_row.title, offer_row.seniority) in selected_seniorities
+            ]
         total_offers = len(offers)
         if total_offers == 0 or effective_limit <= 0:
             return OfferMatchResponse(
@@ -611,6 +666,13 @@ async def match_job_offers(
             emb = offer_row.embedding or []
             sim = cosine_similarity(query_vec, emb) if (query_vec and emb) else 0.0
             rows_with_semantic.append((offer_row, sim))
+
+    if selected_seniorities and dialect_name == "postgresql":
+        rows_with_semantic = [
+            (offer_row, sim)
+            for offer_row, sim in rows_with_semantic
+            if _infer_offer_seniority(offer_row.title, offer_row.seniority) in selected_seniorities
+        ]
 
     if not rows_with_semantic:
         return OfferMatchResponse(

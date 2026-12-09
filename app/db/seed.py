@@ -369,6 +369,14 @@ def load_profile_from_json(path: str | Path) -> CandidateProfile:
             for item in (basics.get("links") or [])
             if isinstance(item, dict) and str(item.get("url") or "").strip()
         ]
+        loc_en_map = {
+            "zdalnie": "Remote",
+            "praca zdalna": "Remote",
+            "hybryda": "Hybrid",
+            "hybrydowo": "Hybrid",
+            "stacjonarnie": "On-site",
+            "warszawa": "Warsaw",
+        }
         experience: list[ExperienceEntry] = []
         for idx, item in enumerate(data.get("experience") or []):
             if not isinstance(item, dict):
@@ -376,12 +384,19 @@ def load_profile_from_json(path: str | Path) -> CandidateProfile:
             start = str(item.get("start") or "").strip()
             end_raw = item.get("end")
             end = str(end_raw).strip() if end_raw else None
+            loc_val = str(item["location"]).strip() if item.get("location") else None
+            loc_en_val = (
+                str(item["location_en"]).strip()
+                if item.get("location_en")
+                else (loc_en_map.get(loc_val.lower()) if loc_val else None)
+            )
             experience.append(
                 ExperienceEntry(
                     id=str(item.get("id") or f"exp-{idx + 1}").strip(),
                     role=str(item.get("role") or "").strip(),
                     company=str(item.get("company") or "").strip(),
-                    location=str(item["location"]).strip() if item.get("location") else None,
+                    location=loc_val,
+                    location_en=loc_en_val,
                     start=start,
                     end=end,
                     dates_display=(
@@ -494,12 +509,13 @@ def _default_demo_profile() -> CandidateProfile:
         file_name="Patryk_Mikolajczak_CV.pdf",
         name="Patryk Mikołajczak",
         email="patrykcodegh@example.com",
+        phone="512 476 919",
         location="Warszawa",
         location_en="Warsaw, Poland",
         role="Fullstack Developer (React, TypeScript, Python, AI)",
         summary=(
             "Samouk, fullstack developer (React, TypeScript, Python) skupiony na integracjach AI. "
-            "Komercyjnie budowałem serwery MCP i integracje AI w aplikacji React z backendem w Xano. "
+            "Komercyjnie budowałem serwery MCP i integracje AI w aplikacji webowej opartej na React. "
             "Przez ostatni rok rozwijałem własne projekty AI, m.in. serwer MCP, który wyszukuje "
             "oferty pracy dopasowane do profilu kandydata i generuje pod nie CV."
         ),
@@ -526,26 +542,26 @@ def _default_demo_profile() -> CandidateProfile:
             "MCP",
             "RAG",
             "Embeddings",
-            "Xano",
         ],
         experience=[
             ExperienceEntry(
                 id="qasttor",
-                role="Fullstack Developer (React + Xano)",
+                role="Full-Stack Low-Code Developer (React + Xano)",
                 company="Qasttor",
                 location="zdalnie",
+                location_en="Remote",
                 start="2025-06",
                 end="2025-09",
                 dates_display="06.2025 – 09.2025",
                 highlights=[
                     "Budowałem serwery MCP łączące aplikację z modelami AI.",
                     "Tworzyłem integracje AI w aplikacji webowej.",
-                    "Rozwijałem frontend w React z backendem na platformie no-code Xano.",
+                    "Rozwijałem aplikację webową w React oraz integracje z backendem low-code.",
                 ],
                 highlights_en=[
                     "Built MCP servers connecting the application with AI models.",
                     "Implemented AI integrations inside a production web application.",
-                    "Developed the React frontend integrated with a Xano no-code backend.",
+                    "Developed the React web frontend and integrated backend workflows.",
                 ],
             )
         ],
@@ -566,13 +582,11 @@ def _default_demo_profile() -> CandidateProfile:
                     "Lokalna baza ok. 15 tys. ofert synchronizowana automatycznie w tle (SQLite).",
                     "Dopasowanie ofert do umiejętności z profilu i ranking najlepiej pasujących.",
                     "Generator CV przez MCP: agent AI dobiera treść z profilu pod ofertę, serwer sprawdza zgodność z profilem i tworzy PDF na jedną stronę.",
-                    "Dwie wersje: TypeScript (Node.js) i Python (FastAPI); testy i CI w GitHub Actions.",
                 ],
                 highlights_en=[
                     "Built a local SQLite database of ~15k job offers synced automatically in the background.",
                     "Implemented profile-to-offer skill matching and ranking for Polish IT job listings.",
                     "Built an MCP CV generator where an AI agent selects profile content, validates grounding, and renders a single-page PDF.",
-                    "Maintained two implementations in TypeScript (Node.js) and Python (FastAPI) with tests and GitHub Actions CI.",
                 ],
             ),
         ],
@@ -581,7 +595,7 @@ def _default_demo_profile() -> CandidateProfile:
                 institution="Akademia Vizja, Warszawa",
                 institution_en="Akademia Vizja, Warsaw",
                 degree="Studia I stopnia (nieukończone, 5 semestrów)",
-                degree_en="Bachelor's studies (incomplete, 5 semesters)",
+                degree_en="Bachelor's studies (canceled, 5 semesters)",
                 field="Informatyka",
                 field_en="Computer Science",
                 start="2023-10",

@@ -74,11 +74,48 @@ async def test_demo_profile_endpoint(client: AsyncClient) -> None:
     data = resp.json()
     assert data["name"] == "Patryk Mikołajczak"
     assert data["email"] == "patrykcodegh@example.com"
+    assert data["phone"] == "512 476 919"
     assert "React" in data["skills"]
     assert "Python" in data["skills"]
     assert "MCP" in data["skills"]
+    assert "Xano" not in data["skills"]
     assert data["experience"][0]["company"] == "Qasttor"
+    assert data["experience"][0]["role"] == "Full-Stack Low-Code Developer (React + Xano)"
+    assert data["experience"][0]["location_en"] == "Remote"
     assert data["projects"][0]["name"] == "JobNow"
+    assert len(data["projects"][0]["highlights"]) == 3
+    assert data["education"][0]["degree_en"] == "Bachelor's studies (canceled, 5 semesters)"
+
+
+async def test_offer_matching_seniority_multi_select_filter(client: AsyncClient) -> None:
+    jm_resp = await client.post(
+        "/api/offers/match",
+        json={
+            "skills": ["React", "TypeScript", "Python", "FastAPI", "MCP"],
+            "role": "Fullstack Developer",
+            "seniorities": ["junior", "mid"],
+            "limit": 20,
+        },
+    )
+    assert jm_resp.status_code == 200
+    jm = jm_resp.json()
+    assert len(jm["matches"]) > 0
+    assert all(m["offer"]["seniority"] in ("junior", "mid") for m in jm["matches"])
+
+    sen_resp = await client.post(
+        "/api/offers/match",
+        json={
+            "skills": ["React", "TypeScript", "Python", "FastAPI", "MCP"],
+            "role": "Fullstack Developer",
+            "seniorities": ["senior"],
+            "limit": 20,
+        },
+    )
+    assert sen_resp.status_code == 200
+    sen = sen_resp.json()
+    assert len(sen["matches"]) > 0
+    assert all(m["offer"]["seniority"] == "senior" for m in sen["matches"])
+    assert jm["total_offers"] + sen["total_offers"] == 16
 
 
 async def test_parse_real_uploaded_pdf_via_pypdf(client: AsyncClient) -> None:

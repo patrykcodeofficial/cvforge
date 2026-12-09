@@ -46,7 +46,7 @@ def _sample_evidence() -> MatchedEvidence:
         missing_skills=[],
         ranked_experience_highlights={"qasttor": ["Budowałem serwery MCP łączące aplikację z modelami AI."]},
         ranked_project_ids=["jobnow"],
-        ranked_project_highlights={"jobnow": ["Dwie wersje: TypeScript (Node.js) i Python (FastAPI); testy i CI w GitHub Actions."]},
+        ranked_project_highlights={"jobnow": ["Lokalna baza ok. 15 tys. ofert synchronizowana automatycznie w tle (SQLite)."]},
     )
 
 
@@ -60,7 +60,7 @@ def _valid_draft() -> TailoredCvDraft:
         projects=[
             TailoredProjectItem(
                 id="jobnow",
-                highlights=["Dwie wersje: TypeScript (Node.js) i Python (FastAPI); testy i CI w GitHub Actions."],
+                highlights=["Lokalna baza ok. 15 tys. ofert synchronizowana automatycznie w tle (SQLite)."],
             )
         ],
     )

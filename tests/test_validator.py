@@ -34,7 +34,7 @@ def _valid_draft() -> TailoredCvDraft:
                 highlights=[
                     "Budowałem serwery MCP łączące aplikację z modelami AI.",
                     "Tworzyłem integracje AI w aplikacji webowej.",
-                    "Rozwijałem frontend w React z backendem na platformie no-code Xano.",
+                    "Rozwijałem aplikację webową w React oraz integracje z backendem low-code.",
                 ],
             )
         ],
@@ -43,7 +43,7 @@ def _valid_draft() -> TailoredCvDraft:
                 id="jobnow",
                 highlights=[
                     "Lokalna baza ok. 15 tys. ofert synchronizowana automatycznie w tle (SQLite).",
-                    "Dwie wersje: TypeScript (Node.js) i Python (FastAPI); testy i CI w GitHub Actions.",
+                    "Dopasowanie ofert do umiejętności z profilu i ranking najlepiej pasujących.",
                 ],
             )
         ],
@@ -311,4 +311,55 @@ def test_demo_profile_loads_jobnow_config_json_and_deduplicates_skills(tmp_path:
     # Missing file falls back cleanly to built-in default profile
     fallback = get_demo_profile(Settings(demo_profile_path=str(tmp_path / "missing.json")))
     assert fallback.name == "Patryk Mikołajczak"
+    assert fallback.phone == "512 476 919"
     assert fallback.experience[0].id == "qasttor"
+    assert fallback.experience[0].role == "Full-Stack Low-Code Developer (React + Xano)"
+    assert fallback.experience[0].location_en == "Remote"
+    assert fallback.education[0].degree_en == "Bachelor's studies (canceled, 5 semesters)"
+    assert "Xano" not in fallback.summary
+    assert "Xano" not in fallback.skills
+    assert len(fallback.projects[0].highlights) == 3
+    assert len(fallback.projects[0].highlights_en) == 3
+
+
+def test_english_cv_translates_polish_experience_location_to_remote() -> None:
+    profile = get_demo_profile()
+    draft_null_loc = TailoredCvDraft(
+        language="en",
+        headline="Fullstack Developer · React, TypeScript, Python",
+        summary="I build web applications in React, TypeScript, and Python with MCP integrations.",
+        skills=[SkillGroup(name="Backend & Frontend", skills=["React", "TypeScript", "Python", "FastAPI", "MCP"])],
+        experience=[
+            TailoredExperienceItem(
+                id="qasttor",
+                location=None,
+                highlights=["Built MCP servers connecting the application with AI models."],
+            )
+        ],
+        projects=[
+            TailoredProjectItem(
+                id="jobnow",
+                highlights=["Built a local SQLite database of ~15k job offers synced automatically in the background."],
+            )
+        ],
+    )
+    assert validate_tailored_cv(profile, draft_null_loc, expected_language="en") == []
+    cv_null = apply_tailored_cv(profile, draft_null_loc)
+    assert cv_null.basics.phone == "512 476 919"
+    assert cv_null.experience[0].location == "Remote"
+    assert cv_null.education[0].degree == "Bachelor's studies (canceled, 5 semesters)"
+
+    # Even if an LLM echoes Polish "zdalnie" on an English draft, materialization translates it to "Remote"
+    draft_pl_loc = draft_null_loc.model_copy(
+        update={
+            "experience": [
+                TailoredExperienceItem(
+                    id="qasttor",
+                    location="zdalnie",
+                    highlights=["Built MCP servers connecting the application with AI models."],
+                )
+            ]
+        }
+    )
+    cv_pl_loc = apply_tailored_cv(profile, draft_pl_loc)
+    assert cv_pl_loc.experience[0].location == "Remote"

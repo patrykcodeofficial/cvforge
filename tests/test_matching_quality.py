@@ -411,3 +411,99 @@ async def test_sparse_keywords_enriched_from_title_and_dense_tags_scored_fairly(
         assert "Jira" not in dense.missing_skills
     finally:
         await manager.dispose()
+
+
+@pytest.mark.asyncio
+async def test_seniorities_filter_handles_intern_and_mislabeled_senior_titles(tmp_path) -> None:
+    """Junior+Mid filter keeps intern/junior/mid and rejects Senior titles even if seniority field says 'mid'."""
+    db_file = tmp_path / "seniorities_filter.db"
+    manager = DatabaseManager(f"sqlite+aiosqlite:///{db_file.as_posix()}")
+    embedder = LocalHashEmbeddingProvider()
+    await manager.init_schema()
+
+    try:
+        async with manager.session_factory() as session:
+            offers = [
+                JobOfferModel(
+                    slug="intern-python",
+                    title="Python Intern",
+                    company="StartCo",
+                    city="Warszawa",
+                    work_mode="Zdalnie",
+                    salary="6 000 PLN",
+                    seniority="intern",
+                    language="pl",
+                    keywords=["Python", "FastAPI"],
+                    description="Python FastAPI internship.",
+                    url="https://example.pl/praca/101",
+                    embedding=embedder.embed_sync("Python FastAPI Intern"),
+                ),
+                JobOfferModel(
+                    slug="mid-python",
+                    title="Python Developer",
+                    company="MidCo",
+                    city="Warszawa",
+                    work_mode="Zdalnie",
+                    salary="14 000 PLN",
+                    seniority="mid",
+                    language="pl",
+                    keywords=["Python", "FastAPI"],
+                    description="Mid Python FastAPI role.",
+                    url="https://example.pl/praca/102",
+                    embedding=embedder.embed_sync("Python FastAPI Developer"),
+                ),
+                JobOfferModel(
+                    slug="mislabeled-senior-python",
+                    title="Senior Python Developer",
+                    company="SeniorCo",
+                    city="Warszawa",
+                    work_mode="Zdalnie",
+                    salary="22 000 PLN",
+                    seniority="mid",  # JSON-LD default bug simulation
+                    language="en",
+                    keywords=["Python", "FastAPI"],
+                    description="Senior Python FastAPI role.",
+                    url="https://example.pl/praca/103",
+                    embedding=embedder.embed_sync("Senior Python FastAPI Developer"),
+                ),
+            ]
+            session.add_all(offers)
+            await session.commit()
+
+            jm = await match_job_offers(
+                session=session,
+                request=OfferMatchRequest(
+                    role="Fullstack Developer",
+                    skills=["Python", "FastAPI"],
+                    seniorities=["junior", "mid"],
+                    limit=10,
+                ),
+                embedder=embedder,
+            )
+            assert {m.offer.slug for m in jm.matches} == {"intern-python", "mid-python"}
+
+            junior_only = await match_job_offers(
+                session=session,
+                request=OfferMatchRequest(
+                    role="Fullstack Developer",
+                    skills=["Python", "FastAPI"],
+                    seniorities=["junior"],
+                    limit=10,
+                ),
+                embedder=embedder,
+            )
+            assert [m.offer.slug for m in junior_only.matches] == ["intern-python"]
+
+            all_three = await match_job_offers(
+                session=session,
+                request=OfferMatchRequest(
+                    role="Fullstack Developer",
+                    skills=["Python", "FastAPI"],
+                    seniorities=["junior", "mid", "senior"],
+                    limit=10,
+                ),
+                embedder=embedder,
+            )
+            assert len(all_three.matches) == 3
+    finally:
+        await manager.dispose()

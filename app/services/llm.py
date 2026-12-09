@@ -212,7 +212,9 @@ def build_cv_prompt(
                 "id": e.id,
                 "role": e.role,
                 "company": e.company,
-                "location": e.location,
+                "location": (
+                    e.location_en if (offer.language == "en" and e.location_en) else e.location
+                ),
                 "max_highlights": max(len(e.highlights), len(e.highlights_en)),
                 "highlights": (
                     list(e.highlights_en) if (offer.language == "en" and e.highlights_en) else list(e.highlights)

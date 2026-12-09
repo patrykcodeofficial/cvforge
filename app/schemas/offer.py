@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, StringConstraints
 MatchSkillStr = Annotated[str, StringConstraints(max_length=64)]
 
 OfferLanguage = Literal["pl", "en"]
+SeniorityLevel = Literal["junior", "mid", "senior"]
 
 
 class JobOfferOut(BaseModel):
@@ -32,6 +33,7 @@ class OfferMatchRequest(BaseModel):
     skills: list[MatchSkillStr] = Field(default_factory=list, max_length=80)
     role: str = Field(default="", max_length=200)
     summary: str = Field(default="", max_length=4000)
+    seniorities: list[SeniorityLevel] | None = Field(default=None, max_length=3)
     limit: int = Field(default=10, ge=1, le=50)
     offset: int = Field(default=0, ge=0, le=49)
 

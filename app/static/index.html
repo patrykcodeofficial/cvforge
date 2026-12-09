@@ -217,6 +217,46 @@
       background-color: #FCEEE3;
     }
 
+    /* Multi-select Seniority Filter Pills */
+    .cvf-seniority-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      color: #8A7B72;
+      background-color: rgba(255, 253, 250, 0.70);
+      border: 1px solid rgba(214, 146, 106, 0.24);
+      border-radius: 9999px;
+      padding: 0.22rem 0.68rem;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.35;
+      transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+    }
+
+    .cvf-seniority-pill:hover {
+      color: #1F1815;
+      border-color: rgba(212, 108, 59, 0.42);
+      background-color: rgba(255, 254, 252, 0.96);
+    }
+
+    .cvf-seniority-pill-active {
+      color: #6B3418;
+      background-color: #FCEEE3;
+      border-color: rgba(212, 108, 59, 0.44);
+    }
+
+    .cvf-seniority-pill .cvf-seniority-check {
+      display: none;
+      width: 11px;
+      height: 11px;
+      color: #D46C3B;
+      flex-shrink: 0;
+    }
+
+    .cvf-seniority-pill-active .cvf-seniority-check {
+      display: inline-block;
+    }
+
     /* Floating Dropzone Surface */
     .cvf-dropzone {
       background-color: rgba(255, 253, 250, 0.88);
@@ -1129,7 +1169,7 @@
             <textarea
               id="inputExperience"
               rows="5"
-              placeholder="Doświadczenie:&#10;Fullstack Developer (React + Xano) · Qasttor, zdalnie (06.2025 – 09.2025)&#10;- Budowałem serwery MCP łączące aplikację z modelami AI&#10;&#10;Projekty:&#10;JobNow · serwer MCP do dopasowywania ofert IT i CV (TypeScript, Python, FastAPI)"
+              placeholder="Doświadczenie:&#10;Full-Stack Low-Code Developer (React + Xano) · Qasttor, zdalnie (06.2025 – 09.2025)&#10;- Budowałem serwery MCP łączące aplikację z modelami AI&#10;&#10;Projekty:&#10;JobNow · serwer MCP do dopasowywania ofert IT i CV (TypeScript, Python, FastAPI)"
               class="cvf-input w-full rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed resize-y"
             ></textarea>
           </label>
@@ -1217,17 +1257,43 @@
           <!-- MODE 1: Dopasowane oferty -->
           <div id="rightPanelOffers" class="space-y-4">
 
+            <!-- Summary + Multi-select Seniority Filter Bar -->
+            <div id="offersFilterBar" class="hidden flex flex-wrap items-center justify-between gap-2.5 px-1">
+              <p id="offersSummaryLine" class="text-xs cvf-muted">10 dopasowanych ofert</p>
+              <div class="inline-flex items-center gap-1.5" role="group" aria-label="Filtr poziomu doświadczenia">
+                <span class="text-xs cvf-muted mr-0.5">Poziom:</span>
+                <button type="button" data-seniority="junior" aria-pressed="true" class="cvf-seniority-pill cvf-seniority-pill-active cursor-pointer">
+                  <svg class="cvf-seniority-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 6.4 4.8 9 9.8 3.2"/></svg>
+                  <span>Junior</span>
+                </button>
+                <button type="button" data-seniority="mid" aria-pressed="true" class="cvf-seniority-pill cvf-seniority-pill-active cursor-pointer">
+                  <svg class="cvf-seniority-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 6.4 4.8 9 9.8 3.2"/></svg>
+                  <span>Mid</span>
+                </button>
+                <button type="button" data-seniority="senior" aria-pressed="false" class="cvf-seniority-pill cursor-pointer">
+                  <svg class="cvf-seniority-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 6.4 4.8 9 9.8 3.2"/></svg>
+                  <span>Senior</span>
+                </button>
+              </div>
+            </div>
+
             <!-- Empty State -->
-            <div id="offersEmptyState" class="py-16 text-center cvf-fade-in">
-              <p class="max-w-[420px] mx-auto text-[14px] cvf-secondary leading-relaxed">
+            <div id="offersEmptyState" class="py-16 text-center cvf-fade-in space-y-3">
+              <p id="offersEmptyText" class="max-w-[440px] mx-auto text-[14px] cvf-secondary leading-relaxed">
                 Wgraj stare CV albo wpisz swoje skille po lewej — tu od razu pojawią się najlepiej dopasowane oferty.
               </p>
+              <button
+                id="btnResetSeniorityFilter"
+                type="button"
+                class="hidden cvf-btn-secondary rounded-xl px-4 py-2 text-xs font-medium cursor-pointer"
+              >
+                Pokaż wszystkie poziomy
+              </button>
             </div>
 
             <!-- Spacious Ranked Horizontal Offer Rows -->
             <div id="offersListWrap" class="hidden space-y-3">
-              <p id="offersSummaryLine" class="text-xs cvf-muted px-1">10 dopasowanych ofert</p>
-              <div id="offersList" class="space-y-2.5"></div>
+              <div id="offersList" class="space-y-2.5 transition-opacity duration-150"></div>
               <div id="offersScrollSentinel" class="h-1" aria-hidden="true"></div>
               <div id="offersLoadMoreWrap" class="hidden flex justify-center pt-1">
                 <button
@@ -1679,6 +1745,8 @@
       const OFFERS_MAX_REQUESTS = 5;
       const OFFERS_MAX_RESULTS = 50;
       const MAX_PROFILE_SKILLS = 80;
+      const ALL_SENIORITIES = ['junior', 'mid', 'senior'];
+      const DEFAULT_SENIORITIES = ['junior', 'mid'];
 
       /* ------------------------------------------------------------------
          2. Application State
@@ -1691,6 +1759,7 @@
         rightMode: 'offers',     // 'offers' | 'custom'
         returnStageOnError: 'browse',
         langMode: 'auto',        // 'auto' | 'pl' | 'en'
+        selectedSeniorities: DEFAULT_SENIORITIES.slice(),
         activeExample: null,
         usingCustomExperienceText: false,
         offersRevealed: false,
@@ -1807,7 +1876,11 @@
         langButtons: Array.from(document.querySelectorAll('[data-lang]')),
 
         rightPanelOffers: document.getElementById('rightPanelOffers'),
+        offersFilterBar: document.getElementById('offersFilterBar'),
+        seniorityButtons: Array.from(document.querySelectorAll('[data-seniority]')),
         offersEmptyState: document.getElementById('offersEmptyState'),
+        offersEmptyText: document.getElementById('offersEmptyText'),
+        btnResetSeniorityFilter: document.getElementById('btnResetSeniorityFilter'),
         offersListWrap: document.getElementById('offersListWrap'),
         offersSummaryLine: document.getElementById('offersSummaryLine'),
         offersList: document.getElementById('offersList'),
@@ -2318,6 +2391,9 @@
           state.offersTotalInDb = 0;
           state.offersRequestCount = 0;
           state.offersQuerySnapshot = null;
+          els.offersFilterBar.classList.add('hidden');
+          els.offersEmptyText.textContent = 'Wgraj stare CV albo wpisz swoje skille po lewej — tu od razu pojawią się najlepiej dopasowane oferty.';
+          els.btnResetSeniorityFilter.classList.add('hidden');
           els.offersEmptyState.classList.remove('hidden');
           els.offersListWrap.classList.add('hidden');
           els.offersLoadMoreWrap.classList.add('hidden');
@@ -2334,10 +2410,14 @@
             ? (state.profile.experienceText || '')
             : (state.profile.summary || state.profile.experienceText || '')
         ).trim().slice(0, 1500);
+        const activeSeniorities = state.selectedSeniorities.length >= ALL_SENIORITIES.length
+          ? null
+          : state.selectedSeniorities.slice();
         const snapshot = {
           skills: activeSkills.slice(),
           role: state.profile.role || '',
-          summary: matchSummary
+          summary: matchSummary,
+          seniorities: activeSeniorities
         };
         state.offersQuerySnapshot = snapshot;
         state.offersOffset = 0;
@@ -2345,19 +2425,25 @@
         state.offersLoadingMore = false;
         state.offersLoadFailed = false;
         state.offersRequestCount = 0;
+        els.offersFilterBar.classList.remove('hidden');
+        els.offersList.classList.add('opacity-55');
 
         try {
+          const reqBody = {
+            skills: snapshot.skills,
+            role: snapshot.role,
+            summary: snapshot.summary,
+            limit: OFFERS_PAGE_SIZE,
+            offset: 0
+          };
+          if (snapshot.seniorities) {
+            reqBody.seniorities = snapshot.seniorities;
+          }
           const res = await fetch('/api/offers/match', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal: controller.signal,
-            body: JSON.stringify({
-              skills: snapshot.skills,
-              role: snapshot.role,
-              summary: snapshot.summary,
-              limit: OFFERS_PAGE_SIZE,
-              offset: 0
-            })
+            body: JSON.stringify(reqBody)
           });
           if (!res.ok) {
             throw new Error(formatRateLimitMessage(res, 'Nie udało się pobrać dopasowanych ofert.'));
@@ -2404,6 +2490,7 @@
         } finally {
           if (state.matchAbortController === controller) {
             state.matchAbortController = null;
+            els.offersList.classList.remove('opacity-55');
           }
         }
       }
@@ -2428,16 +2515,20 @@
         updateOffersSummaryAndFooter();
 
         try {
+          const nextReqBody = {
+            skills: snapshot.skills,
+            role: snapshot.role,
+            summary: snapshot.summary,
+            limit: OFFERS_PAGE_SIZE,
+            offset: nextOffset
+          };
+          if (snapshot.seniorities) {
+            nextReqBody.seniorities = snapshot.seniorities;
+          }
           const res = await fetch('/api/offers/match', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              skills: snapshot.skills,
-              role: snapshot.role,
-              summary: snapshot.summary,
-              limit: OFFERS_PAGE_SIZE,
-              offset: nextOffset
-            })
+            body: JSON.stringify(nextReqBody)
           });
           if (!res.ok) {
             throw new Error(formatRateLimitMessage(res, 'Nie udało się wczytać kolejnych ofert.'));
@@ -2733,10 +2824,17 @@
             escapeHtml(hiddenSkills.join(', ')) + '">+' + hiddenSkills.length + '</span>'
           : '');
 
+        const seniorityRaw = String(offer.seniority || '').trim();
+        const seniorityBadge = seniorityRaw && seniorityRaw.toLowerCase() !== 'other'
+          ? seniorityRaw.charAt(0).toUpperCase() + seniorityRaw.slice(1).toLowerCase()
+          : '';
+        const metaParts = [offer.company, offer.city, offer.work_mode];
+        if (seniorityBadge) metaParts.push(seniorityBadge);
+
         row.innerHTML =
           '<div class="min-w-0">' +
             '<h3 class="text-[14.5px] font-semibold cvf-ink leading-snug">' + escapeHtml(offer.title) + '</h3>' +
-            '<p class="text-xs cvf-muted mt-0.5">' + escapeHtml(offer.company + ' · ' + offer.city + ' · ' + offer.work_mode) + '</p>' +
+            '<p class="text-xs cvf-muted mt-0.5">' + escapeHtml(metaParts.filter(Boolean).join(' · ')) + '</p>' +
           '</div>' +
           '<div class="flex flex-wrap items-center gap-1.5">' + pillsHtml + '</div>' +
           '<div class="flex items-center justify-between gap-3 xl:contents">' +
@@ -2892,10 +2990,38 @@
         });
       }
 
+      function renderSeniorityButtons() {
+        const selected = new Set(state.selectedSeniorities);
+        els.seniorityButtons.forEach(function (btn) {
+          const level = btn.getAttribute('data-seniority');
+          const active = selected.has(level);
+          btn.setAttribute('aria-pressed', String(active));
+          btn.classList.toggle('cvf-seniority-pill-active', active);
+        });
+      }
+
       function renderMatchedOffers(forceStagger) {
         const activeSkills = getActiveSkills();
-        if (activeSkills.length === 0 || state.matchedOffers.length === 0) {
+        if (activeSkills.length === 0) {
           state.offersRevealed = false;
+          els.offersFilterBar.classList.add('hidden');
+          els.offersEmptyText.textContent = 'Wgraj stare CV albo wpisz swoje skille po lewej — tu od razu pojawią się najlepiej dopasowane oferty.';
+          els.btnResetSeniorityFilter.classList.add('hidden');
+          els.offersEmptyState.classList.remove('hidden');
+          els.offersListWrap.classList.add('hidden');
+          els.offersFooterStatus.classList.add('hidden');
+          return;
+        }
+
+        els.offersFilterBar.classList.remove('hidden');
+        if (state.matchedOffers.length === 0) {
+          state.offersRevealed = false;
+          const isFiltered = state.selectedSeniorities.length < ALL_SENIORITIES.length;
+          els.offersSummaryLine.textContent = '0 dopasowanych ofert';
+          els.offersEmptyText.textContent = isFiltered
+            ? 'Brak dopasowanych ofert dla wybranych poziomów — rozszerz filtr powyżej albo pokaż wszystkie poziomy.'
+            : 'Brak pasujących ofert dla wybranych umiejętności.';
+          els.btnResetSeniorityFilter.classList.toggle('hidden', !isFiltered);
           els.offersEmptyState.classList.remove('hidden');
           els.offersListWrap.classList.add('hidden');
           els.offersFooterStatus.classList.add('hidden');
@@ -4018,6 +4144,8 @@
         els.inputSkillNew.value = '';
         els.formHintBanner.classList.add('hidden');
         hideValidationAlert();
+        state.selectedSeniorities = DEFAULT_SENIORITIES.slice();
+        renderSeniorityButtons();
         renderExamplePills();
         renderOfferMeta();
 
@@ -4454,6 +4582,38 @@
         });
       });
 
+      els.seniorityButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const level = btn.getAttribute('data-seniority');
+          if (!level) return;
+          const idx = state.selectedSeniorities.indexOf(level);
+          if (idx === -1) {
+            state.selectedSeniorities = ALL_SENIORITIES.filter(function (s) {
+              return s === level || state.selectedSeniorities.indexOf(s) !== -1;
+            });
+          } else if (state.selectedSeniorities.length > 1) {
+            state.selectedSeniorities = state.selectedSeniorities.filter(function (s) {
+              return s !== level;
+            });
+          } else {
+            // Clicking the last remaining active pill resets to all 3 levels (no empty trap)
+            state.selectedSeniorities = ALL_SENIORITIES.slice();
+          }
+          renderSeniorityButtons();
+          if (state.appStage === 'workspace' && getActiveSkills().length > 0) {
+            fetchMatchedOffers(false);
+          }
+        });
+      });
+
+      els.btnResetSeniorityFilter.addEventListener('click', function () {
+        state.selectedSeniorities = ALL_SENIORITIES.slice();
+        renderSeniorityButtons();
+        if (state.appStage === 'workspace' && getActiveSkills().length > 0) {
+          fetchMatchedOffers(false);
+        }
+      });
+
       els.offerTextarea.addEventListener('input', function () {
         state.offerText = els.offerTextarea.value;
         state.activeExample = null;
@@ -4768,6 +4928,7 @@
       renderRightStage();
       renderRightMode();
       renderLangButtons();
+      renderSeniorityButtons();
 
       // Quietly wake Neon DB & PDF engine in the background while the user reads the hero
       setTimeout(function () {

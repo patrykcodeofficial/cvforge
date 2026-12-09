@@ -20,6 +20,7 @@ class ExperienceEntry(BaseModel):
     role: str = Field(..., min_length=1, max_length=160)
     company: str = Field(default="", max_length=140)
     location: str | None = Field(default=None, max_length=120)
+    location_en: str | None = Field(default=None, max_length=120)
     start: str = Field(default="", max_length=32)  # YYYY-MM or display date like 06.2025
     end: str | None = Field(default=None, max_length=32)  # YYYY-MM or None for present
     dates_display: str | None = Field(default=None, max_length=60)
