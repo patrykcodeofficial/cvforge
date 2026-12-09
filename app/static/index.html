@@ -4029,7 +4029,9 @@
               } else if (eventType === 'complete') {
                 finalData = parsed;
               } else if (eventType === 'error') {
-                throw new Error(parsed.detail || 'Błąd przetwarzania CV.');
+                const err = new Error(parsed.detail || 'Błąd przetwarzania CV.');
+                err.code = parsed.code || '';
+                throw err;
               }
             }
           }
@@ -4067,6 +4069,7 @@
           state.cvDirty = false;
           state.cvHasSavedEdits = false;
           state.mobileResultTab = 'cv';
+          els.cvEditStatus.title = finalData.provider ? ('Silnik: ' + finalData.provider) : '';
 
           renderResultOfferPreview();
           renderCvFromApiResult(state.editedCv);
@@ -4089,7 +4092,11 @@
           if (err && err.name === 'AbortError') return;
           state.rightStage = state.returnStageOnError === 'offer' && state.selectedOfferItem ? 'offer' : 'browse';
           renderRightStage();
-          showToast(err.message || 'Nie udało się wygenerować CV.');
+          const msg = (err && err.message) || 'Nie udało się wygenerować CV.';
+          if (state.rightStage === 'browse' && state.rightMode === 'custom') {
+            showValidationAlert(msg, false);
+          }
+          showToast(msg);
         } finally {
           stopGenWaitAnimation();
           if (state.activeStreamController === controller) {

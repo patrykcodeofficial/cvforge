@@ -396,25 +396,24 @@ async def test_gemini_provider_fails_over_fast_on_timeout() -> None:
     provider._call_single_model = fake_call  # type: ignore[method-assign]
 
     from app.schemas.offer import ParsedOffer
-    from app.services.llm import MatchedEvidence
+    from app.services.llm import LlmUnavailableError, MatchedEvidence
 
-    draft = await provider.draft_cv(
-        profile=CandidateProfile(name="Anna", skills=["Python"]),
-        offer=ParsedOffer(title="Python Dev", language="en", required_skills=["Python"]),
-        evidence=MatchedEvidence(
-            matched_skills=["Python"],
-            secondary_skills=[],
-            missing_skills=[],
-            ranked_experience_highlights={},
-            ranked_project_ids=[],
-            ranked_project_highlights={},
-        ),
-        feedback=[],
-        attempt=1,
-    )
+    with pytest.raises(LlmUnavailableError):
+        await provider.draft_cv(
+            profile=CandidateProfile(name="Anna", skills=["Python"]),
+            offer=ParsedOffer(title="Python Dev", language="en", required_skills=["Python"]),
+            evidence=MatchedEvidence(
+                matched_skills=["Python"],
+                secondary_skills=[],
+                missing_skills=[],
+                ranked_experience_highlights={},
+                ranked_project_ids=[],
+                ranked_project_highlights={},
+            ),
+            feedback=[],
+            attempt=1,
+        )
     assert called == ["gemini-4-hydrogen", "gemini-3.8-flash"]
-    assert provider.provider_name == "local"
-    assert draft.language == "en"
 
 
 def test_polish_verb_jest_and_diacritics_do_not_false_positive_in_skills_or_validator() -> None:

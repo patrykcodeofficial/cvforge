@@ -361,7 +361,23 @@ def get_demo_profile() -> CandidateProfile:
                     "Built a Python, FastAPI, and PostgreSQL backend with an MCP server for structured profile-to-offer matching.",
                     "Maintained Git workflow and a lightweight React + TypeScript interface for reviewing job offers.",
                 ],
-            )
+            ),
+            ProjectEntry(
+                id="proj-pulseboard",
+                name="PulseBoard",
+                description="panel metryk produktowych SaaS",
+                description_en="SaaS product analytics dashboard",
+                url="https://github.com/patryk-kowalski/pulseboard",
+                dates="2025",
+                highlights=[
+                    "Zbudowałem responsywny panel raportowy w React, TypeScript i Tailwind CSS z filtrowaniem danych w czasie rzeczywistym.",
+                    "Wdrożyłem warstwę REST API w FastAPI nad PostgreSQL z indeksowaniem zapytań i czytelnym podziałem endpointów.",
+                ],
+                highlights_en=[
+                    "Built a responsive reporting dashboard in React, TypeScript, and Tailwind CSS with real-time data filtering.",
+                    "Implemented a FastAPI REST API layer over PostgreSQL with indexed queries and modular endpoint design.",
+                ],
+            ),
         ],
         education=[
             EducationEntry(

@@ -10,7 +10,7 @@ from app.schemas.cv import CvLanguage
 from app.schemas.offer import ParsedOffer
 from app.services.ats_renderer import check_one_page_fit_async, render_cv_html
 from app.services.embeddings import EmbeddingProvider, cosine_similarity
-from app.services.llm import LlmProvider, LocalTemplateLlmProvider, MatchedEvidence
+from app.services.llm import LlmProvider, MatchedEvidence
 from app.services.skills import (
     contains_term,
     detect_language,
@@ -239,7 +239,6 @@ def make_verify_and_fit_node():
         profile = state["profile"]
         draft = state["draft_cv"]
         attempt = int(state.get("attempt", 1))
-        max_attempts = int(state.get("max_attempts", 3))
         active_provider = str(state.get("provider", "local"))
 
         expected_lang = state["parsed_offer"].language
@@ -247,34 +246,6 @@ def make_verify_and_fit_node():
         materialized = apply_tailored_cv(profile, draft)
         rendered_html = render_cv_html(materialized)
         fit = await check_one_page_fit_async(materialized, rendered_html)
-
-        # Final-attempt fail-safe: if an external LLM still fails verification, fall back to deterministic local drafter
-        if (violations or not fit.fits_one_page) and attempt >= max_attempts and active_provider != "local":
-            local_fallback = LocalTemplateLlmProvider()
-            safe_draft = await local_fallback.draft_cv(
-                profile=profile,
-                offer=state["parsed_offer"],
-                evidence=state["matched_evidence"],
-                feedback=violations + ([fit.hint] if fit.hint else []),
-                attempt=max_attempts,
-            )
-            safe_violations = validate_tailored_cv(
-                profile, safe_draft, expected_language=expected_lang
-            )
-            safe_materialized = apply_tailored_cv(profile, safe_draft)
-            safe_html = render_cv_html(safe_materialized)
-            safe_fit = await check_one_page_fit_async(safe_materialized, safe_html)
-            prefer_safe = len(safe_violations) < len(violations) or (
-                len(safe_violations) == len(violations)
-                and (safe_fit.fits_one_page or not fit.fits_one_page)
-            )
-            if prefer_safe:
-                draft = safe_draft
-                violations = safe_violations
-                materialized = safe_materialized
-                rendered_html = safe_html
-                fit = safe_fit
-                active_provider = "local"
 
         all_errors = list(violations)
         if not fit.fits_one_page and fit.hint:

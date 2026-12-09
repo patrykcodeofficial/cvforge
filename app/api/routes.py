@@ -40,7 +40,7 @@ from app.schemas.offer import OfferMatchRequest, OfferMatchResponse
 from app.schemas.profile import CandidateProfile
 from app.services.ats_renderer import check_one_page_fit_async, render_cv_html
 from app.services.embeddings import get_embedding_provider
-from app.services.llm import get_llm_provider
+from app.services.llm import LlmRateLimitError, LlmUnavailableError, get_llm_provider
 from app.services.matching import clear_match_cache, match_job_offers
 from app.services.pdf_export import is_weasyprint_available, render_pdf_bytes_async
 from app.services.pdf_parser import parse_freeform_experience_text, parse_pdf_bytes
@@ -205,7 +205,7 @@ async def health_check(
         "database": dialect,
         "offers_count": int(offers_count or 0),
         "llm_provider": settings.effective_llm_provider,
-        "llm_models": settings.gemini_model_chain if settings.effective_llm_provider == "gemini" else ["local"],
+        "llm_models": settings.active_llm_models,
         "embedding_provider": settings.effective_embedding_provider,
         "pdf_export_available": is_weasyprint_available(),
     }
@@ -363,7 +363,20 @@ async def generate_cv_sync(
     )
 
     started = time.perf_counter()
-    final_state: dict[str, Any] = await graph.ainvoke(initial_state)
+    try:
+        final_state: dict[str, Any] = await graph.ainvoke(initial_state)
+    except LlmRateLimitError as exc:
+        headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else None
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers=headers,
+        ) from exc
+    except LlmUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
     latency_ms = int((time.perf_counter() - started) * 1000)
 
     run_row = await _persist_cv_run_short_lived(initial_state["profile"], final_state, latency_ms)
@@ -491,6 +504,23 @@ async def generate_cv_stream(
             yield _format_sse("complete", final_payload)
         except asyncio.CancelledError:
             raise
+        except LlmRateLimitError as exc:
+            yield _format_sse(
+                "error",
+                {
+                    "code": "rate_limit",
+                    "retryAfter": exc.retry_after,
+                    "detail": str(exc),
+                },
+            )
+        except LlmUnavailableError as exc:
+            yield _format_sse(
+                "error",
+                {
+                    "code": "llm_unavailable",
+                    "detail": str(exc),
+                },
+            )
         except Exception:
             logger.exception("Unhandled error during CV SSE generation")
             yield _format_sse(

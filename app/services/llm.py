@@ -1,4 +1,4 @@
-"""LLM drafting providers: deterministic local drafter + optional Google Gemini structured output."""
+"""LLM drafting providers: deterministic local drafter (tests/dev) + OpenAI-compatible (NVIDIA NIM / Cerebras / Groq) + Gemini."""
 
 from __future__ import annotations
 
@@ -7,9 +7,12 @@ import contextlib
 import json
 import logging
 import re
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
+
+import httpx
 
 from app.config import Settings, get_settings
 from app.schemas.cv import (
@@ -27,6 +30,74 @@ from app.services.skills import SKILL_CATALOG, contains_term, skill_key
 
 logger = logging.getLogger(__name__)
 
+_MODEL_COOLDOWN_SECONDS = 60.0
+_THINK_TAG_RE = re.compile(r"<think>[\s\S]*?</think>", flags=re.IGNORECASE)
+_CODE_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", flags=re.IGNORECASE)
+
+
+class LlmRateLimitError(RuntimeError):
+    """Raised when all configured cloud LLM models hit rate limit / quota exhaustion (HTTP 429)."""
+
+    def __init__(self, message: str, *, retry_after: int | None = None, provider: str = "llm") -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+        self.provider = provider
+
+
+class LlmUnavailableError(RuntimeError):
+    """Raised when all configured cloud LLM models fail or time out (HTTP 503)."""
+
+    def __init__(self, message: str, *, provider: str = "llm") -> None:
+        super().__init__(message)
+        self.provider = provider
+
+
+def _is_rate_limit_exception(exc: Exception) -> bool:
+    if isinstance(exc, LlmRateLimitError):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+        return True
+    msg = f"{type(exc).__name__} {exc}".lower()
+    return any(
+        marker in msg
+        for marker in ("429", "resource_exhausted", "resourceexhausted", "rate limit", "rate_limit", "quota")
+    )
+
+
+def _extract_json_object(raw_text: str) -> str:
+    """Extract a balanced JSON object from raw LLM output (stripping <think> blocks and markdown fences)."""
+    cleaned = _THINK_TAG_RE.sub("", raw_text or "").strip()
+    fence = _CODE_FENCE_RE.search(cleaned)
+    if fence:
+        cleaned = fence.group(1).strip()
+
+    start = cleaned.find("{")
+    if start == -1:
+        return cleaned
+
+    depth = 0
+    in_string = False
+    escaped = False
+    for idx in range(start, len(cleaned)):
+        ch = cleaned[idx]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return cleaned[start : idx + 1]
+    return cleaned[start:]
+
 
 @dataclass
 class MatchedEvidence:
@@ -41,7 +112,7 @@ class MatchedEvidence:
 
 
 class LlmProvider(Protocol):
-    """Protocol implemented by local deterministic and Gemini LLM CV drafters."""
+    """Protocol implemented by local deterministic and cloud LLM CV drafters."""
 
     @property
     def provider_name(self) -> str: ...
@@ -62,7 +133,6 @@ def _sanitize_offer_context(title: str, allowed_skill_keys: set[str], allowed_nu
     cleaned = re.sub(r"\s+", " ", cleaned)
     if not cleaned:
         return ""
-    # Reject offer title phrase if it mentions any catalog skill or number absent from the profile
     for num in re.findall(r"[0-9]+", cleaned):
         if num not in allowed_numbers:
             return ""
@@ -84,8 +154,155 @@ def _sanitize_offer_context(title: str, allowed_skill_keys: set[str], allowed_nu
     return cleaned
 
 
+def build_cv_prompt(
+    profile: CandidateProfile,
+    offer: ParsedOffer,
+    evidence: MatchedEvidence,
+    feedback: list[str],
+    attempt: int,
+    *,
+    include_json_schema: bool = False,
+) -> str:
+    """Build a crisp, high-craft editorial CV drafting prompt shared across all cloud LLM providers."""
+    feedback_block = ""
+    if feedback:
+        joined = "\n".join(f"- {err}" for err in feedback)
+        feedback_block = (
+            f"\nPREVIOUS ATTEMPT ({attempt - 1}) FAILED VALIDATION. FIX EVERY ITEM BELOW:\n"
+            f"{joined}\n"
+        )
+
+    prompt_profile = {
+        "name": profile.name,
+        "role": profile.role,
+        "summary": profile.summary[:1200],
+        "skills": list(profile.skills),
+        "experience": [
+            {
+                "id": e.id,
+                "role": e.role,
+                "company": e.company,
+                "has_location": bool(e.location),
+                "location": e.location,
+                "dates": e.dates_display or f"{e.start} - {e.end or 'present'}",
+                "max_highlights": max(len(e.highlights), len(e.highlights_en)),
+                "highlights": (
+                    list(e.highlights_en) if (offer.language == "en" and e.highlights_en) else list(e.highlights)
+                )[:6],
+            }
+            for e in profile.experience[:12]
+        ],
+        "projects": [
+            {
+                "id": p.id,
+                "name": p.name,
+                "description": (
+                    p.description_en if (offer.language == "en" and p.description_en) else p.description
+                )[:240],
+                "max_highlights": max(len(p.highlights), len(p.highlights_en)),
+                "highlights": (
+                    list(p.highlights_en) if (offer.language == "en" and p.highlights_en) else list(p.highlights)
+                )[:4],
+            }
+            for p in profile.projects[:8]
+        ],
+        "education_count": len(profile.education),
+        "education": [
+            {
+                "institution": ed.institution_en if (offer.language == "en" and ed.institution_en) else ed.institution,
+                "degree": ed.degree_en if (offer.language == "en" and ed.degree_en) else ed.degree,
+                "has_field": bool(ed.field),
+                "field": (ed.field_en or ed.field) if (offer.language == "en" and ed.field) else ed.field,
+            }
+            for ed in profile.education[:6]
+        ],
+        "languages_count": len(profile.languages),
+        "languages": [
+            {
+                "name": lg.name_en if (offer.language == "en" and lg.name_en) else lg.name,
+                "level": lg.level_en if (offer.language == "en" and lg.level_en) else lg.level,
+            }
+            for lg in profile.languages[:6]
+        ],
+    }
+
+    profile_json = json.dumps(prompt_profile, ensure_ascii=False)
+    offer_json = json.dumps(
+        {
+            "title": offer.title,
+            "company": offer.company,
+            "target_language": offer.language,
+            "matched_skills": evidence.matched_skills,
+            "secondary_skills": evidence.secondary_skills,
+            "forbidden_missing_skills": evidence.missing_skills[:24],
+            "raw_text": offer.raw_text[:2000],
+        },
+        ensure_ascii=False,
+    )
+
+    if offer.language == "pl":
+        style_block = (
+            "EDITORIAL STYLE (POLISH — HIGHEST PRIORITY FOR QUALITY):\n"
+            "- Write `summary` and EVERY bullet in `experience` and `projects` in natural, confident Polish **1st-person active voice** "
+            "(e.g., 'Tworzę aplikacje webowe w React i TypeScript...', 'Zaprojektowałem API w Python i FastAPI...', 'Zintegrowałem widoki z REST API...').\n"
+            "- NEVER use impersonal nominal nouns ('Budowa komponentów', 'Integracja widoków', 'Wersjonowanie kodu') or 3rd-person phrasing.\n"
+            "- NEVER write meta-commentary about tailoring or applying (FORBIDDEN: 'swoje doświadczenie uporządkowałem pod ofertę', 'dopasowane do wymagań stanowiska', 'aplikuję na stanowisko'). Write like a real software engineer introducing their actual work.\n"
+            "- NEVER mention a seniority label from the job offer that contradicts the candidate's own role (e.g., do NOT write 'Junior ... pod kątem Mid/Senior').\n"
+            "- TAILOR ACTIVELY: Do not copy profile highlights word-for-word when you can reframe them cleanly to spotlight the exact engineering work relevant to `job_offer` (API integration, backend design, UI architecture, performance) — while keeping 100% factual accuracy.\n"
+            "- Good Polish example:\n"
+            "  Summary: 'Tworzę aplikacje full-stack w Python, FastAPI i React z naciskiem na czytelne API i stabilną warstwę danych w PostgreSQL. Doświadczenie zdobyłem przy panelach SaaS oraz własnych narzędziach opartych o MCP.'\n"
+            "  Highlight: 'Zintegrowałem widoki panelu SaaS z backendem REST API i zoptymalizowałem renderowanie list, skracając czas ładowania o 28%.'\n"
+        )
+    else:
+        style_block = (
+            "EDITORIAL STYLE (ENGLISH — HIGHEST PRIORITY FOR QUALITY):\n"
+            "- Write `summary` in crisp, natural 1st-person active voice (e.g., 'I build full-stack web applications with Python, FastAPI, and React...').\n"
+            "- Start EVERY highlight in `experience` and `projects` with a concrete past-tense active verb ('Built...', 'Designed...', 'Integrated...', 'Optimized...'), avoiding passive or nominal phrasing.\n"
+            "- NEVER write meta-commentary about tailoring ('prioritized for this job posting', 'tailored for the Senior role'). Write directly about the candidate's real engineering work.\n"
+            "- TAILOR ACTIVELY: Reframe each verified highlight to lead with the angle and impact most relevant to `job_offer` without inventing any facts.\n"
+        )
+
+    schema_block = ""
+    if include_json_schema:
+        schema_block = (
+            "\nOUTPUT FORMAT: Return ONLY a single valid JSON object (no markdown fences, no commentary) with EXACT keys:\n"
+            "{\n"
+            f'  "language": "{offer.language}",\n'
+            '  "headline": "string (concise role + top 2-3 matched skills from candidate_profile.skills)",\n'
+            '  "summary": "string (2-3 concrete sentences, max 80 words)",\n'
+            '  "skills": [{"name": "string (plain category label)", "skills": ["string", ...]}],\n'
+            '  "experience": [{"id": "exact profile exp id", "highlights": ["string", ...], "location": "string or null"}],\n'
+            '  "projects": [{"id": "exact profile project id", "highlights": ["string", ...], "description": "string or null"}],\n'
+            '  "education": null,\n'
+            '  "languages": null,\n'
+            '  "consent": null\n'
+            "}\n"
+        )
+
+    return (
+        "You are an expert technical CV editor crafting concise, authentic, zero-hallucination 1-page ATS CVs.\n"
+        f'Target CV language: {offer.language} — set output `language` to "{offer.language}" and write ALL prose in this language.\n\n'
+        f"{style_block}\n"
+        "STRICT VERIFICATION RULES (checked programmatically — violating ANY rule rejects the draft):\n"
+        "1. SKILLS: Use ONLY skills verbatim from `candidate_profile.skills`. Put matched skills in the first group. List each skill at most ONCE across all groups. "
+        "Skill group `name` MUST be a plain category label (e.g. 'Dopasowane do oferty', 'Pozostałe', 'Core', 'Additional') and MUST NOT contain any technology name absent from `candidate_profile.skills`.\n"
+        "2. EXPERIENCE: Include EVERY experience `id` from `candidate_profile.experience`, with between 1 and `max_highlights` non-empty highlights (0 only if max_highlights == 0). "
+        "Set `location` to null if `has_location` is false.\n"
+        "3. PROJECTS: Only reference `id`s from `candidate_profile.projects`, each at most once, with between 1 and `max_highlights` non-empty highlights (0 only if max_highlights == 0).\n"
+        "4. EDUCATION & LANGUAGES: Set `education` to null and `languages` to null UNLESS translating them; if non-null, output the EXACT same number of entries as `education_count` / `languages_count` (NEVER output [] when count > 0), and set `field` to null whenever `has_field` is false.\n"
+        "5. ZERO HALLUCINATIONS: NEVER mention ANY technology from `forbidden_missing_skills` or any technology absent from `candidate_profile` (do NOT infer SQL, JavaScript, AI/LLM, GitHub, Docker, AWS, etc. unless explicitly present in `candidate_profile`). "
+        "NEVER invent or calculate ANY numbers or durations (do NOT write '3 months' or '2 years' computed from dates; only reuse numbers already written verbatim in `candidate_profile`).\n"
+        "6. NO CLICHÉS: Avoid 'passionate', 'results-driven', 'results-oriented', 'successfully', 'team player', 'self-motivated', 'hardworking', 'synergy', 'pasjonat', 'skutecznie', 'komunikatywny'.\n"
+        "7. 1-PAGE FIT: Keep `summary` to 2-3 concrete sentences (max 80 words) and set `consent` to null unless a consent clause is explicitly required.\n"
+        f"{schema_block}"
+        f"{feedback_block}\n"
+        f"candidate_profile:\n{profile_json}\n\n"
+        f"job_offer:\n{offer_json}\n"
+    )
+
+
 class LocalTemplateLlmProvider:
-    """Zero-cost, offline, deterministic CV drafter that respects zero-hallucination rules & retry feedback."""
+    """Offline deterministic CV drafter used exclusively for `LLM_PROVIDER=local` (tests, CI evals, local dev)."""
 
     @property
     def provider_name(self) -> str:
@@ -102,16 +319,10 @@ class LocalTemplateLlmProvider:
         lang: CvLanguage = offer.language
         is_en = lang == "en"
 
-        # Detect whether retry feedback requests a tighter 1-page layout (do not chop bullets on non-overflow retries)
         feedback_text = " ".join(feedback).lower()
         page_overflow = any(w in feedback_text for w in ("page", "1 page", "fill", "overflow"))
         needs_compact = page_overflow
         extra_compact = page_overflow and attempt >= 3
-
-        # Allowed profile sets for safe phrasing
-        profile_dump_str = json.dumps(profile.model_dump(), ensure_ascii=False)
-        allowed_numbers = set(re.findall(r"[0-9]+", profile_dump_str))
-        allowed_skill_keys = {skill_key(s) for s in profile.skills if s.strip()}
 
         candidate_role = profile.role.strip() or ("Software Developer" if is_en else "Specjalista IT")
         top_matched = evidence.matched_skills[:3]
@@ -121,44 +332,37 @@ class LocalTemplateLlmProvider:
             else candidate_role
         )
 
-        # Build concise summary strictly from profile facts & skills
         stack_phrase = (
             ", ".join(top_matched)
             if top_matched
             else (", ".join(profile.skills[:3]) if profile.skills else ("software engineering" if is_en else "tworzeniu oprogramowania"))
         )
-        safe_role = _sanitize_offer_context(offer.title, allowed_skill_keys, allowed_numbers)
 
         if is_en:
-            role_ctx = f"the {safe_role} role" if safe_role else "this role"
             if extra_compact:
-                summary = f"As a {candidate_role}, I build solutions with {stack_phrase}, tailored to {role_ctx}."
+                summary = f"I work as a {candidate_role}, building reliable software with {stack_phrase}."
             else:
                 sec = (
-                    f" I also work with {', '.join(evidence.secondary_skills[:3])}."
+                    f" I also work with {', '.join(evidence.secondary_skills[:3])} across production and side projects."
                     if evidence.secondary_skills
-                    else " I focus on maintainable implementation and measurable product delivery."
+                    else " I focus on clean architecture, maintainable code, and measurable product delivery."
                 )
                 summary = (
-                    f"As a {candidate_role}, I build software with {stack_phrase}, "
-                    f"bringing practical experience aligned with {role_ctx}.{sec}"
+                    f"I work as a {candidate_role} with hands-on experience building applications in {stack_phrase}.{sec}"
                 )
         else:
-            role_ctx = f"wymagań stanowiska {safe_role}" if safe_role else "kluczowych wymagań tej oferty"
             if extra_compact:
-                summary = f"Jako {candidate_role} tworzę rozwiązania w {stack_phrase}, dopasowane do {role_ctx}."
+                summary = f"Jako {candidate_role} tworzę aplikacje w {stack_phrase}, stawiając na czytelny kod i stabilną architekturę."
             else:
                 sec = (
-                    f" Na co dzień pracuję również z {', '.join(evidence.secondary_skills[:3])}."
+                    f" W codziennej pracy korzystam również z {', '.join(evidence.secondary_skills[:3])}."
                     if evidence.secondary_skills
-                    else " Skupiam się na czytelnym kodzie, stabilnych wdrożeniach i mierzalnych rezultatach."
+                    else " Skupiam się na czytelnym kodzie, stabilnych wdrożeniach i mierzalnych efektach."
                 )
                 summary = (
-                    f"Jako {candidate_role} rozwijam aplikacje w {stack_phrase} — "
-                    f"swoje doświadczenie uporządkowałem pod kątem {role_ctx}.{sec}"
+                    f"Jako {candidate_role} projektuję i rozwijam aplikacje w {stack_phrase}.{sec}"
                 )
 
-        # Skill groups (strictly profile skills, matched first, plain ATS lines)
         skill_groups: list[SkillGroup] = []
         if evidence.matched_skills:
             skill_groups.append(
@@ -182,7 +386,6 @@ class LocalTemplateLlmProvider:
                 )
             )
 
-        # Experience items (MUST include every job from profile)
         max_exp_bullets = 1 if extra_compact else (2 if needs_compact else 3)
         exp_items: list[TailoredExperienceItem] = []
         for exp in profile.experience:
@@ -200,7 +403,6 @@ class LocalTemplateLlmProvider:
                 )
             )
 
-        # Project items (select top relevant projects; trim aggressively on compact retry)
         max_projects = 1 if extra_compact else (2 if needs_compact else 3)
         max_proj_bullets = 1 if needs_compact else 2
         proj_by_id = {p.id: p for p in profile.projects}
@@ -226,7 +428,6 @@ class LocalTemplateLlmProvider:
                 )
             )
 
-        # Education & language translations (preserving exact entry counts)
         education_tr: list[EducationTranslation] | None = None
         if is_en and profile.education:
             education_tr = [
@@ -263,8 +464,158 @@ class LocalTemplateLlmProvider:
         )
 
 
+class OpenAICompatibleLlmProvider:
+    """OpenAI-compatible REST drafter (NVIDIA NIM, Cerebras, Groq, custom) with ordered model fallback & strict errors."""
+
+    def __init__(
+        self,
+        *,
+        provider_label: str,
+        base_url: str,
+        api_key: str,
+        model: str,
+        fallback_models: Sequence[str] = (),
+        timeout_seconds: float = 25.0,
+    ) -> None:
+        self._provider_label = provider_label
+        self._base_url = base_url.rstrip("/")
+        self._api_key = api_key
+        chain: list[str] = []
+        for candidate in (model, *fallback_models):
+            clean = candidate.strip()
+            if clean and clean not in chain:
+                chain.append(clean)
+        self._models: list[str] = chain or [model]
+        self._timeout_seconds: float = max(3.0, float(timeout_seconds))
+        self._last_provider: str = f"{provider_label}:{self._models[0]}"
+        self._cooldown_until: dict[str, float] = {}
+
+    @property
+    def models(self) -> list[str]:
+        return list(self._models)
+
+    @property
+    def provider_name(self) -> str:
+        return self._last_provider
+
+    async def _call_single_model(self, model_name: str, prompt: str) -> TailoredCvDraft | None:
+        url = f"{self._base_url}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        base_payload: dict[str, Any] = {
+            "model": model_name,
+            "temperature": 0.25,
+            "max_tokens": 2048,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are an expert technical CV editor. Always respond with a single valid JSON object "
+                        "matching the requested schema, with no markdown fences and no extra prose."
+                    ),
+                },
+                {"role": "user", "content": prompt},
+            ],
+        }
+
+        async with httpx.AsyncClient(timeout=httpx.Timeout(self._timeout_seconds, connect=8.0)) as client:
+            payload = {**base_payload, "response_format": {"type": "json_object"}}
+            resp = await client.post(url, headers=headers, json=payload)
+            if resp.status_code == 400 and "response_format" in resp.text.lower():
+                # Some open-weights endpoints reject response_format=json_object; retry cleanly once without it
+                resp = await client.post(url, headers=headers, json=base_payload)
+
+            if resp.status_code == 429:
+                retry_hdr = resp.headers.get("retry-after")
+                retry_after = int(retry_hdr) if retry_hdr and retry_hdr.isdigit() else None
+                raise LlmRateLimitError(
+                    f"{self._provider_label} model {model_name} hit HTTP 429 rate limit",
+                    retry_after=retry_after,
+                    provider=self._provider_label,
+                )
+
+            resp.raise_for_status()
+            data = resp.json()
+
+        choices = data.get("choices") if isinstance(data, dict) else None
+        if not choices or not isinstance(choices, list):
+            return None
+        message = choices[0].get("message") if isinstance(choices[0], dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, str) or not content.strip():
+            return None
+
+        json_text = _extract_json_object(content)
+        return TailoredCvDraft.model_validate_json(json_text)
+
+    async def draft_cv(
+        self,
+        profile: CandidateProfile,
+        offer: ParsedOffer,
+        evidence: MatchedEvidence,
+        feedback: list[str],
+        attempt: int,
+    ) -> TailoredCvDraft:
+        prompt = build_cv_prompt(
+            profile,
+            offer,
+            evidence,
+            feedback,
+            attempt,
+            include_json_schema=True,
+        )
+        now = time.monotonic()
+        saw_rate_limit = False
+        min_retry_after: int | None = None
+        last_error = ""
+
+        # Prefer models not currently in 429 cooldown; if all are in cooldown, try them anyway
+        ordered = [m for m in self._models if self._cooldown_until.get(m, 0.0) <= now]
+        if not ordered:
+            ordered = list(self._models)
+
+        for model_name in ordered:
+            try:
+                draft = await self._call_single_model(model_name, prompt)
+                if draft is not None:
+                    self._last_provider = f"{self._provider_label}:{model_name}"
+                    self._cooldown_until.pop(model_name, None)
+                    return draft
+                last_error = f"{model_name} returned empty payload"
+                logger.warning("%s model %s returned empty payload; trying next fallback.", self._provider_label, model_name)
+            except Exception as exc:
+                safe_msg = str(exc).replace(self._api_key, "***")[:240]
+                last_error = f"{type(exc).__name__}: {safe_msg}"
+                if _is_rate_limit_exception(exc):
+                    saw_rate_limit = True
+                    self._cooldown_until[model_name] = time.monotonic() + _MODEL_COOLDOWN_SECONDS
+                    ra = getattr(exc, "retry_after", None)
+                    if isinstance(ra, int) and (min_retry_after is None or ra < min_retry_after):
+                        min_retry_after = ra
+                logger.warning(
+                    "%s model %s failed (%s); falling back to next model.",
+                    self._provider_label,
+                    model_name,
+                    last_error,
+                )
+
+        if saw_rate_limit:
+            raise LlmRateLimitError(
+                f"Limit zapytań AI ({self._provider_label}) został chwilowo wyczerpany. Spróbuj ponownie za chwilę.",
+                retry_after=min_retry_after or 30,
+                provider=self._provider_label,
+            )
+        raise LlmUnavailableError(
+            f"Usługa AI ({self._provider_label}) jest chwilowo niedostępna ({last_error[:120]}).",
+            provider=self._provider_label,
+        )
+
+
 class GeminiLlmProvider:
-    """Google Gemini structured-output CV drafter with ordered multi-model fallback chain."""
+    """Google Gemini structured-output CV drafter with ordered multi-model fallback chain & strict rate-limit errors."""
 
     def __init__(
         self,
@@ -282,7 +633,7 @@ class GeminiLlmProvider:
         self._models: list[str] = chain or [model]
         self._timeout_seconds: float = max(2.0, float(timeout_seconds))
         self._last_provider: str = f"gemini:{self._models[0]}"
-        self._fallback = LocalTemplateLlmProvider()
+        self._cooldown_until: dict[str, float] = {}
 
     @property
     def models(self) -> list[str]:
@@ -297,7 +648,6 @@ class GeminiLlmProvider:
         from google.genai import types
 
         timeout_ms = int(self._timeout_seconds * 1000)
-        # Disable SDK-level 5x exponential retry so 429/503 fails over immediately to the next model
         client = genai.Client(
             api_key=self._api_key,
             http_options=types.HttpOptions(
@@ -311,7 +661,7 @@ class GeminiLlmProvider:
                     model=model_name,
                     contents=prompt,
                     config=types.GenerateContentConfig(
-                        temperature=0.2,
+                        temperature=0.25,
                         response_mime_type="application/json",
                         response_schema=TailoredCvDraft,
                     ),
@@ -321,7 +671,7 @@ class GeminiLlmProvider:
             if response.parsed is not None:
                 return TailoredCvDraft.model_validate(response.parsed)
             if response.text:
-                return TailoredCvDraft.model_validate_json(response.text)
+                return TailoredCvDraft.model_validate_json(_extract_json_object(response.text))
             return None
         finally:
             aio_client = getattr(client, "aio", None)
@@ -338,148 +688,98 @@ class GeminiLlmProvider:
         feedback: list[str],
         attempt: int,
     ) -> TailoredCvDraft:
-        prompt = self._build_prompt(profile, offer, evidence, feedback, attempt)
-        for model_name in self._models:
+        prompt = build_cv_prompt(profile, offer, evidence, feedback, attempt, include_json_schema=False)
+        now = time.monotonic()
+        saw_rate_limit = False
+        last_error = ""
+
+        ordered = [m for m in self._models if self._cooldown_until.get(m, 0.0) <= now]
+        if not ordered:
+            ordered = list(self._models)
+
+        for model_name in ordered:
             try:
                 draft = await self._call_single_model(model_name, prompt)
                 if draft is not None:
                     self._last_provider = f"gemini:{model_name}"
+                    self._cooldown_until.pop(model_name, None)
                     return draft
+                last_error = f"{model_name} returned empty payload"
                 logger.warning("Gemini model %s returned empty payload; trying next fallback.", model_name)
             except Exception as exc:
                 safe_msg = str(exc).replace(self._api_key, "***")[:240]
+                last_error = f"{type(exc).__name__}: {safe_msg}"
+                if _is_rate_limit_exception(exc):
+                    saw_rate_limit = True
+                    self._cooldown_until[model_name] = time.monotonic() + _MODEL_COOLDOWN_SECONDS
                 logger.warning(
-                    "Gemini model %s failed (%s: %s); falling back to next model.",
+                    "Gemini model %s failed (%s); falling back to next model.",
                     model_name,
-                    type(exc).__name__,
-                    safe_msg,
+                    last_error,
                 )
 
-        # Resilient final fallback if all Gemini models hit 429/RPD quota or error out
-        self._last_provider = "local"
-        return await self._fallback.draft_cv(profile, offer, evidence, feedback, attempt)
-
-    def _build_prompt(
-        self,
-        profile: CandidateProfile,
-        offer: ParsedOffer,
-        evidence: MatchedEvidence,
-        feedback: list[str],
-        attempt: int,
-    ) -> str:
-        feedback_block = ""
-        if feedback:
-            joined = "\n".join(f"- {err}" for err in feedback)
-            feedback_block = (
-                f"\nPREVIOUS ATTEMPT ({attempt - 1}) FAILED VALIDATION. YOU MUST FIX EVERY ISSUE BELOW:\n"
-                f"{joined}\n"
+        if saw_rate_limit:
+            raise LlmRateLimitError(
+                "Limit zapytań AI (Gemini) został chwilowo wyczerpany. Spróbuj ponownie za chwilę.",
+                retry_after=60,
+                provider="gemini",
             )
-
-        # Build clean substantive profile JSON (excludes links/phone/email/raw_experience_text/URLs
-        # so we never slice mid-JSON or expose unowned tech names like 'GitHub' from links)
-        prompt_profile = {
-            "name": profile.name,
-            "role": profile.role,
-            "summary": profile.summary[:1200],
-            "skills": list(profile.skills),
-            "experience": [
-                {
-                    "id": e.id,
-                    "role": e.role,
-                    "company": e.company,
-                    "has_location": bool(e.location),
-                    "location": e.location,
-                    "dates": e.dates_display or f"{e.start} - {e.end or 'present'}",
-                    "max_highlights": max(len(e.highlights), len(e.highlights_en)),
-                    "highlights": (
-                        list(e.highlights_en) if (offer.language == "en" and e.highlights_en) else list(e.highlights)
-                    )[:6],
-                }
-                for e in profile.experience[:12]
-            ],
-            "projects": [
-                {
-                    "id": p.id,
-                    "name": p.name,
-                    "description": (
-                        p.description_en if (offer.language == "en" and p.description_en) else p.description
-                    )[:240],
-                    "max_highlights": max(len(p.highlights), len(p.highlights_en)),
-                    "highlights": (
-                        list(p.highlights_en) if (offer.language == "en" and p.highlights_en) else list(p.highlights)
-                    )[:4],
-                }
-                for p in profile.projects[:8]
-            ],
-            "education_count": len(profile.education),
-            "education": [
-                {
-                    "institution": ed.institution_en if (offer.language == "en" and ed.institution_en) else ed.institution,
-                    "degree": ed.degree_en if (offer.language == "en" and ed.degree_en) else ed.degree,
-                    "has_field": bool(ed.field),
-                    "field": (ed.field_en or ed.field) if (offer.language == "en" and ed.field) else ed.field,
-                }
-                for ed in profile.education[:6]
-            ],
-            "languages_count": len(profile.languages),
-            "languages": [
-                {
-                    "name": lg.name_en if (offer.language == "en" and lg.name_en) else lg.name,
-                    "level": lg.level_en if (offer.language == "en" and lg.level_en) else lg.level,
-                }
-                for lg in profile.languages[:6]
-            ],
-        }
-        profile_json = json.dumps(prompt_profile, ensure_ascii=False)
-        offer_json = json.dumps(
-            {
-                "title": offer.title,
-                "company": offer.company,
-                "target_language": offer.language,
-                "matched_skills": evidence.matched_skills,
-                "secondary_skills": evidence.secondary_skills,
-                "forbidden_missing_skills": evidence.missing_skills[:20],
-                "raw_text": offer.raw_text[:1500],
-            },
-            ensure_ascii=False,
-        )
-
-        voice_rule = (
-            "8. FIRST-PERSON VOICE (EN): Write `summary` in crisp 1st-person active voice "
-            "(e.g. 'As a ..., I build...', 'I develop...') and start EVERY highlight in `experience` and `projects` "
-            "with a concrete past-tense active verb ('Built...', 'Integrated...', 'Designed...'), avoiding passive or nominal phrasing.\n"
-            if offer.language == "en"
-            else "8. FIRST-PERSON VOICE (PL): Write `summary` and EVERY highlight in `experience` and `projects` "
-            "in natural Polish 1st-person active voice (e.g. 'Tworzę aplikacje...', 'Budowałem modularne komponenty...', "
-            "'Zintegrowałem widoki...', 'Zaprojektowałem backend...'). NEVER use impersonal/nominal phrases like "
-            "'Budowa komponentów', 'Integracja widoków', 'Wersjonowanie kodu' or 3rd-person style.\n"
-        )
-
-        return (
-            "You are a strict, zero-hallucination ATS CV editor.\n"
-            f"Target CV language: {offer.language} — set output `language` to \"{offer.language}\" and write ALL prose in this language.\n"
-            "STRICT RULES (validated automatically — violating ANY rule fails the draft):\n"
-            "1. SKILLS: Use ONLY skills that appear verbatim in candidate_profile.skills. List each skill at most ONCE across all skill groups. "
-            "Skill group `name` MUST be a plain category label (e.g. 'Core', 'Additional', 'Dopasowane', 'Pozostałe') and MUST NOT name any technology absent from candidate_profile.skills.\n"
-            "2. EXPERIENCE: Include EVERY experience `id` from candidate_profile.experience, with between 1 and `max_highlights` non-empty highlights (0 only if max_highlights == 0). "
-            "Set `location` to null if `has_location` is false.\n"
-            "3. PROJECTS: Only reference `id`s from candidate_profile.projects, each at most once, with between 1 and `max_highlights` non-empty highlights (0 only if max_highlights == 0).\n"
-            "4. EDUCATION & LANGUAGES: Set `education` to null and `languages` to null UNLESS translating them; if non-null, output the EXACT same number of entries as `education_count` / `languages_count` (NEVER output [] when count > 0), and set `field` to null whenever `has_field` is false.\n"
-            "5. ZERO HALLUCINATIONS: NEVER mention ANY technology from `forbidden_missing_skills` or any technology absent from candidate_profile (do NOT infer SQL, JavaScript, AI/LLM, GitHub, Docker, etc. unless explicitly present in candidate_profile). "
-            "NEVER invent or calculate ANY numbers or durations (do NOT write '3 months' or '2 years' computed from dates; only reuse numbers already written verbatim in candidate_profile).\n"
-            "6. NO GENERIC FILLER: Avoid 'passionate', 'results-driven', 'results-oriented', 'successfully', 'team player', 'self-motivated', 'hardworking', 'synergy', 'pasjonat', 'skutecznie', 'komunikatywny'.\n"
-            "7. CONCISE 1-PAGE FIT: Keep `summary` to 2-3 concrete sentences (max 80 words) and set `consent` to null unless a consent clause is explicitly required.\n"
-            f"{voice_rule}"
-            f"{feedback_block}\n"
-            f"candidate_profile:\n{profile_json}\n\n"
-            f"job_offer:\n{offer_json}\n"
+        raise LlmUnavailableError(
+            f"Usługa AI (Gemini) jest chwilowo niedostępna ({last_error[:120]}).",
+            provider="gemini",
         )
 
 
 def get_llm_provider(settings: Settings | None = None) -> LlmProvider:
     """Factory returning the configured LLM provider."""
     cfg = settings or get_settings()
-    if cfg.effective_llm_provider == "gemini" and cfg.gemini_api_key:
+    eff = cfg.effective_llm_provider
+
+    if eff == "nvidia" and cfg.nvidia_api_key:
+        chain = cfg.nvidia_model_chain
+        return OpenAICompatibleLlmProvider(
+            provider_label="nvidia",
+            base_url=cfg.nvidia_base_url,
+            api_key=cfg.nvidia_api_key,
+            model=chain[0],
+            fallback_models=chain[1:],
+            timeout_seconds=cfg.llm_timeout_seconds,
+        )
+
+    if eff == "cerebras" and cfg.cerebras_api_key:
+        chain = cfg.cerebras_model_chain
+        return OpenAICompatibleLlmProvider(
+            provider_label="cerebras",
+            base_url=cfg.cerebras_base_url,
+            api_key=cfg.cerebras_api_key,
+            model=chain[0],
+            fallback_models=chain[1:],
+            timeout_seconds=cfg.llm_timeout_seconds,
+        )
+
+    if eff == "groq" and cfg.groq_api_key:
+        chain = cfg.groq_model_chain
+        return OpenAICompatibleLlmProvider(
+            provider_label="groq",
+            base_url=cfg.groq_base_url,
+            api_key=cfg.groq_api_key,
+            model=chain[0],
+            fallback_models=chain[1:],
+            timeout_seconds=cfg.llm_timeout_seconds,
+        )
+
+    if eff == "openai_compat" and cfg.llm_api_key and cfg.llm_base_url and cfg.llm_model:
+        chain = cfg.active_llm_models
+        return OpenAICompatibleLlmProvider(
+            provider_label="openai_compat",
+            base_url=cfg.llm_base_url,
+            api_key=cfg.llm_api_key,
+            model=chain[0],
+            fallback_models=chain[1:],
+            timeout_seconds=cfg.llm_timeout_seconds,
+        )
+
+    if eff == "gemini" and cfg.gemini_api_key:
         chain = cfg.gemini_model_chain
         return GeminiLlmProvider(
             api_key=cfg.gemini_api_key,
@@ -487,4 +787,5 @@ def get_llm_provider(settings: Settings | None = None) -> LlmProvider:
             fallback_models=chain[1:],
             timeout_seconds=cfg.gemini_timeout_seconds,
         )
+
     return LocalTemplateLlmProvider()
