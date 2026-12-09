@@ -479,6 +479,7 @@ class OpenAICompatibleLlmProvider:
         reasoning_effort: str = "high",
         max_tokens: int = 8192,
         use_max_completion_tokens: bool = False,
+        reasoning_format: str | None = None,
     ) -> None:
         self._provider_label = provider_label
         self._base_url = base_url.rstrip("/")
@@ -494,7 +495,9 @@ class OpenAICompatibleLlmProvider:
         self._reasoning_effort: str = effort if effort in ("low", "medium", "high", "none") else "high"
         self._max_tokens: int = max(512, int(max_tokens))
         self._use_max_completion_tokens: bool = bool(use_max_completion_tokens)
+        self._reasoning_format: str | None = reasoning_format.strip().lower() if reasoning_format else None
         self._last_provider: str = f"{provider_label}:{self._models[0]}"
+        self._last_effective_reasoning_effort: str = self._reasoning_effort
         self._last_reasoning_chars: int = 0
         self._last_usage: dict[str, Any] = {}
         self._cooldown_until: dict[str, float] = {}
@@ -506,6 +509,10 @@ class OpenAICompatibleLlmProvider:
     @property
     def reasoning_effort(self) -> str:
         return self._reasoning_effort
+
+    @property
+    def last_effective_reasoning_effort(self) -> str:
+        return self._last_effective_reasoning_effort
 
     @property
     def max_tokens(self) -> int:
@@ -549,10 +556,12 @@ class OpenAICompatibleLlmProvider:
         }
         if self._reasoning_effort != "none":
             payload["reasoning_effort"] = self._reasoning_effort
+            if self._reasoning_format:
+                payload["reasoning_format"] = self._reasoning_format
 
         async with httpx.AsyncClient(timeout=httpx.Timeout(self._timeout_seconds, connect=10.0)) as client:
             resp = await client.post(url, headers=headers, json=payload)
-            for _ in range(3):
+            for _ in range(4):
                 if resp.status_code == 413:
                     # Groq enforces TPM as a per-request cap (prompt + max_completion_tokens <= TPM).
                     # Step down output cap cleanly so large resumes still fit under 8k TPM.
@@ -571,12 +580,18 @@ class OpenAICompatibleLlmProvider:
                     break
                 err_lower = resp.text.lower()
                 mutated = False
-                if "response_format" in payload and "response_format" in err_lower:
+                if "reasoning_format" in err_lower:
+                    if "reasoning_format" in payload:
+                        payload = {k: v for k, v in payload.items() if k != "reasoning_format"}
+                        mutated = True
+                    elif self._reasoning_effort != "none":
+                        payload = {**payload, "reasoning_format": "parsed"}
+                        mutated = True
+                if "response_format" in payload and "response_format" in err_lower and not mutated:
                     payload = {k: v for k, v in payload.items() if k != "response_format"}
                     mutated = True
                 if "reasoning_effort" in payload and (
                     "reasoning_effort" in err_lower
-                    or "reasoning" in err_lower
                     or "extra_forbidden" in err_lower
                     or "unknown field" in err_lower
                 ):
@@ -612,6 +627,7 @@ class OpenAICompatibleLlmProvider:
                 raise RuntimeError(f"HTTP {resp.status_code}: {snippet}")
             data = resp.json()
 
+        self._last_effective_reasoning_effort = str(payload.get("reasoning_effort") or "none")
         choices = data.get("choices") if isinstance(data, dict) else None
         if not choices or not isinstance(choices, list) or not isinstance(choices[0], dict):
             return None
@@ -620,7 +636,13 @@ class OpenAICompatibleLlmProvider:
         message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
         content = message.get("content")
         reasoning_text = message.get("reasoning_content") or message.get("reasoning") or ""
-        self._last_reasoning_chars = len(reasoning_text) if isinstance(reasoning_text, str) else 0
+        if isinstance(reasoning_text, str) and reasoning_text:
+            self._last_reasoning_chars = len(reasoning_text)
+        elif isinstance(content, str):
+            think_blocks = _THINK_TAG_RE.findall(content)
+            self._last_reasoning_chars = sum(len(b) for b in think_blocks)
+        else:
+            self._last_reasoning_chars = 0
         self._last_usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
 
         if not isinstance(content, str) or not content.strip():
@@ -842,6 +864,7 @@ def get_llm_provider(settings: Settings | None = None) -> LlmProvider:
             reasoning_effort=cfg.llm_reasoning_effort,
             max_tokens=cfg.llm_max_tokens,
             use_max_completion_tokens=True,
+            reasoning_format="parsed",
         )
 
     if eff == "groq" and cfg.groq_api_key:
@@ -856,6 +879,7 @@ def get_llm_provider(settings: Settings | None = None) -> LlmProvider:
             reasoning_effort=cfg.llm_reasoning_effort,
             max_tokens=cfg.groq_max_tokens,
             use_max_completion_tokens=True,
+            reasoning_format="parsed",
         )
 
     if eff == "openai_compat" and cfg.llm_api_key and cfg.llm_base_url and cfg.llm_model:

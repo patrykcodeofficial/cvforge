@@ -430,5 +430,70 @@ async def test_groq_uses_max_completion_tokens_and_retries_413(
     assert sent_payloads[0]["max_completion_tokens"] == 5000
     assert "max_tokens" not in sent_payloads[0]
     assert sent_payloads[0]["reasoning_effort"] == "high"
+    assert sent_payloads[0]["reasoning_format"] == "parsed"
     assert sent_payloads[1]["max_completion_tokens"] == 3200
+    assert provider.last_effective_reasoning_effort == "high"
     assert provider.last_reasoning_chars > 0
+
+
+@pytest.mark.asyncio
+async def test_groq_strips_unsupported_reasoning_format_without_dropping_high_effort(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent_payloads: list[dict] = []
+    valid_json = _valid_draft().model_dump_json()
+
+    class _GroqFormatRetryClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self) -> _GroqFormatRetryClient:
+            return self
+
+        async def __aexit__(self, *args) -> None:
+            return None
+
+        async def post(self, url: str, *, headers: dict, json: dict) -> httpx.Response:
+            sent_payloads.append(dict(json))
+            req = httpx.Request("POST", url)
+            if len(sent_payloads) == 1:
+                return httpx.Response(
+                    400,
+                    request=req,
+                    text='{"error": {"message": "reasoning_format is not supported for openai/gpt-oss-120b"}}',
+                )
+            return httpx.Response(
+                200,
+                request=req,
+                json={
+                    "choices": [
+                        {
+                            "finish_reason": "stop",
+                            "message": {
+                                "reasoning": "Deep high-effort check...",
+                                "content": valid_json,
+                            },
+                        }
+                    ],
+                    "usage": {"completion_tokens": 710},
+                },
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", _GroqFormatRetryClient)
+
+    cfg = Settings(llm_provider="groq", groq_api_key="gsk-test")
+    provider = get_llm_provider(cfg)
+    assert isinstance(provider, OpenAICompatibleLlmProvider)
+    draft = await provider.draft_cv(
+        profile=get_demo_profile(),
+        offer=_sample_offer(),
+        evidence=_sample_evidence(),
+        feedback=[],
+        attempt=1,
+    )
+    assert draft.language == "pl"
+    assert len(sent_payloads) == 2
+    assert "reasoning_format" in sent_payloads[0]
+    assert "reasoning_format" not in sent_payloads[1]
+    assert sent_payloads[1]["reasoning_effort"] == "high"
+    assert provider.last_effective_reasoning_effort == "high"

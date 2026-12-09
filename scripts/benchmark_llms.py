@@ -68,6 +68,7 @@ class BenchSummary:
     label: str
     ok: bool
     seconds: float
+    effort: str = "high"
     violations: int = 0
     fits: bool = False
     fill: float = 0.0
@@ -80,6 +81,9 @@ GROQ_CANDIDATE_GROUPS: tuple[tuple[str, ...], ...] = (
     ("openai/gpt-oss-120b", "gpt-oss-120b"),
     ("qwen/qwen3.8-27b", "qwen/qwen3", "qwen"),
     ("openai/gpt-oss-20b", "gpt-oss-20b"),
+    ("kimi-k2",),
+    ("llama-4-maverick",),
+    ("llama-4-scout",),
 )
 
 GROQ_FALLBACK_IDS: tuple[str, ...] = (
@@ -160,13 +164,15 @@ async def _bench_one(label: str, provider: LlmProvider) -> BenchSummary:
     materialized = apply_tailored_cv(profile, draft)
     fit = check_one_page_fit(materialized, render_cv_html(materialized))
 
+    effective_effort = getattr(provider, "last_effective_reasoning_effort", "n/a")
     reasoning_chars = getattr(provider, "last_reasoning_chars", 0)
     usage = getattr(provider, "last_usage", {}) or {}
     completion_tokens = int(usage.get("completion_tokens") or 0)
 
     print(
-        f"OK in {dt:.2f}s | violations={len(violations)} | fits_1_page={fit.fits_one_page} "
-        f"(fill={fit.page_fill:.0%}) | reasoning_chars={reasoning_chars} | out_tokens={completion_tokens}"
+        f"OK in {dt:.2f}s | effort={effective_effort} | violations={len(violations)} | "
+        f"fits_1_page={fit.fits_one_page} (fill={fit.page_fill:.0%}) | "
+        f"reasoning_chars={reasoning_chars} | out_tokens={completion_tokens}"
     )
     if violations:
         for v in violations:
@@ -186,6 +192,7 @@ async def _bench_one(label: str, provider: LlmProvider) -> BenchSummary:
         label=label,
         ok=True,
         seconds=dt,
+        effort=effective_effort,
         violations=len(violations),
         fits=fit.fits_one_page,
         fill=fit.page_fill,
@@ -211,8 +218,8 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--timeout",
         type=float,
-        default=20.0,
-        help="Per-model request timeout in seconds (default: 20.0)",
+        default=45.0,
+        help="Per-model request timeout in seconds (default: 45.0)",
     )
     parser.add_argument(
         "--filter",
@@ -270,6 +277,7 @@ async def main() -> None:
                         reasoning_effort=args.effort,
                         max_tokens=args.max_tokens,
                         use_max_completion_tokens=True,
+                        reasoning_format="parsed",
                     ),
                 )
             )
@@ -294,10 +302,11 @@ async def main() -> None:
                         base_url="https://api.groq.com/openai/v1",
                         api_key=groq_key,
                         model=model,
-                        timeout_seconds=max(args.timeout, 25.0),
+                        timeout_seconds=max(args.timeout, 35.0),
                         reasoning_effort=args.effort,
                         max_tokens=groq_cap,
                         use_max_completion_tokens=True,
+                        reasoning_format="parsed",
                     ),
                 )
             )
@@ -327,8 +336,9 @@ async def main() -> None:
     for r in results:
         if r.ok:
             print(
-                f"  OK   | {r.seconds:6.2f}s | viol={r.violations} | fit={str(r.fits):5s} ({r.fill:3.0%}) | "
-                f"reason={r.reasoning_chars:5d}ch | tok={r.completion_tokens:5d} | {r.label}"
+                f"  OK   | {r.seconds:6.2f}s | eff={r.effort:6s} | viol={r.violations} | "
+                f"fit={str(r.fits):5s} ({r.fill:3.0%}) | reason={r.reasoning_chars:5d}ch | "
+                f"tok={r.completion_tokens:5d} | {r.label}"
             )
         else:
             print(f"  FAIL | {r.seconds:6.2f}s | {r.label} -> {r.error}")
