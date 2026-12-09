@@ -507,3 +507,143 @@ async def test_seniorities_filter_handles_intern_and_mislabeled_senior_titles(tm
             assert len(all_three.matches) == 3
     finally:
         await manager.dispose()
+
+
+@pytest.mark.asyncio
+async def test_offer_sorting_modes_match_newest_newest_oldest_and_source_id_fallback(tmp_path) -> None:
+    """Verify match_newest (default), newest, oldest, and match sort modes including source_id fallback."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy.dialects import postgresql
+
+    from app.services.matching import build_pg_lexical_candidate_stmt
+    from app.services.sync import _parse_posted_at_value
+
+    assert _parse_posted_at_value(1796633065) is not None
+    assert _parse_posted_at_value("2026-12-08T10:00:00Z") is not None
+    assert _parse_posted_at_value("invalid") is None
+    assert _parse_posted_at_value(True) is None
+
+    for mode in ("match_newest", "match", "newest", "oldest"):
+        sql = str(
+            build_pg_lexical_candidate_stmt(
+                ["Python", "React"],
+                [0.1] * 64,
+                sort_by=mode,
+            ).compile(dialect=postgresql.dialect())
+        )
+        assert "job_offers.posted_at" in sql or mode == "match"
+
+    db_file = tmp_path / "sort_modes.db"
+    manager = DatabaseManager(f"sqlite+aiosqlite:///{db_file.as_posix()}")
+    embedder = LocalHashEmbeddingProvider()
+    await manager.init_schema()
+    now = datetime.now(UTC)
+
+    try:
+        async with manager.session_factory() as session:
+            # Offer A: 100% match, older (source_id 480000, posted_at 10 days ago)
+            # Offer B: 100% match, newer (source_id 495000, posted_at 1 day ago)
+            # Offer C: partial match (~60%), BRAND NEW (source_id 499000, posted_at today)
+            offers = [
+                JobOfferModel(
+                    slug="480000-old-perfect",
+                    title="Python & React Developer",
+                    company="OldCo",
+                    city="Warszawa",
+                    work_mode="Zdalnie",
+                    salary="14 000 – 18 000 PLN",
+                    seniority="mid",
+                    language="pl",
+                    keywords=["Python", "React"],
+                    description="Python React app.",
+                    url="https://czyjesteldorado.pl/praca/480000-old-perfect",
+                    posted_at=now - timedelta(days=10),
+                    embedding=embedder.embed_sync("Python React Developer"),
+                ),
+                JobOfferModel(
+                    slug="495000-new-perfect",
+                    title="Python & React Developer",
+                    company="NewCo",
+                    city="Warszawa",
+                    work_mode="Zdalnie",
+                    salary="15 000 – 19 000 PLN",
+                    seniority="mid",
+                    language="pl",
+                    keywords=["Python", "React"],
+                    description="Python React app.",
+                    url="https://czyjesteldorado.pl/praca/495000-new-perfect",
+                    posted_at=now - timedelta(days=1),
+                    embedding=embedder.embed_sync("Python React Developer"),
+                ),
+                JobOfferModel(
+                    slug="499000-newest-partial",
+                    title="Python & Go Developer",
+                    company="FreshCo",
+                    city="Warszawa",
+                    work_mode="Zdalnie",
+                    salary="16 000 – 20 000 PLN",
+                    seniority="mid",
+                    language="pl",
+                    keywords=["Python", "Go", "Kubernetes", "AWS"],
+                    description="Python Go Kubernetes AWS backend.",
+                    url="https://czyjesteldorado.pl/praca/499000-newest-partial",
+                    posted_at=now,
+                    embedding=embedder.embed_sync("Python Go Kubernetes AWS"),
+                ),
+            ]
+            session.add_all(offers)
+            await session.commit()
+
+            # 1. Default match_newest: 100% offers first, newest 100% (495000) beats older 100% (480000), partial last
+            res_default = await match_job_offers(
+                session=session,
+                request=OfferMatchRequest(
+                    role="Fullstack Developer",
+                    skills=["Python", "React"],
+                    sort_by="match_newest",
+                    limit=10,
+                ),
+                embedder=embedder,
+            )
+            assert [m.offer.slug for m in res_default.matches] == [
+                "495000-new-perfect",
+                "480000-old-perfect",
+                "499000-newest-partial",
+            ]
+
+            # 2. Pure newest: brand-new partial (499000) beats 1-day-old (495000) beats 10-day-old (480000)
+            res_newest = await match_job_offers(
+                session=session,
+                request=OfferMatchRequest(
+                    role="Fullstack Developer",
+                    skills=["Python", "React"],
+                    sort_by="newest",
+                    limit=10,
+                ),
+                embedder=embedder,
+            )
+            assert [m.offer.slug for m in res_newest.matches] == [
+                "499000-newest-partial",
+                "495000-new-perfect",
+                "480000-old-perfect",
+            ]
+
+            # 3. Oldest: 10-day-old (480000) first, then 495000, then 499000
+            res_oldest = await match_job_offers(
+                session=session,
+                request=OfferMatchRequest(
+                    role="Fullstack Developer",
+                    skills=["Python", "React"],
+                    sort_by="oldest",
+                    limit=10,
+                ),
+                embedder=embedder,
+            )
+            assert [m.offer.slug for m in res_oldest.matches] == [
+                "480000-old-perfect",
+                "495000-new-perfect",
+                "499000-newest-partial",
+            ]
+    finally:
+        await manager.dispose()

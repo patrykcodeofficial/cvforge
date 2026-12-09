@@ -91,6 +91,11 @@ class JobOfferModel(Base):
     url: Mapped[str | None] = mapped_column(String(300), nullable=True)
     apply_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
     source: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    posted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
+    )
     embedding: Mapped[list[float] | None] = mapped_column(
         EmbeddingVector(DEFAULT_EMBEDDING_DIM),
         nullable=True,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -644,7 +645,8 @@ async def seed_offers_if_empty(
     provider = embedder or LocalHashEmbeddingProvider()
     inserted = 0
 
-    for item in SEED_OFFERS:
+    base_time = datetime.now(UTC)
+    for idx, item in enumerate(SEED_OFFERS):
         slug = str(item["slug"])
         if slug in existing_slugs:
             continue
@@ -667,6 +669,7 @@ async def seed_offers_if_empty(
                 keywords=keywords,
                 description=str(item["description"]),
                 url=str(item["url"]) if item.get("url") else None,
+                posted_at=base_time - timedelta(days=idx),
                 embedding=vector,
             )
         )

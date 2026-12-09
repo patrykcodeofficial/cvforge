@@ -8,9 +8,10 @@ import re
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Float, Text, any_, cast, func, literal, select, text
+from sqlalchemy import BigInteger, Float, Text, any_, case, cast, func, literal, select, text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -65,6 +66,7 @@ def _make_match_cache_key(bind_id: int, request: OfferMatchRequest) -> tuple[Any
         norm_skills,
         request.summary.strip().lower()[:600],
         norm_seniorities,
+        request.sort_by,
     )
 
 
@@ -108,6 +110,7 @@ _LIGHTWEIGHT_OFFER_COLUMNS = (
     JobOfferModel.language,
     JobOfferModel.keywords,
     JobOfferModel.url,
+    JobOfferModel.posted_at,
 )
 
 _CANONICAL_KEY_TO_TERMS: dict[str, tuple[str, ...]] = {}
@@ -137,6 +140,7 @@ class _OfferCandidate:
     language: str
     keywords: list[str]
     url: str | None
+    posted_at: datetime | None = None
     description: str = ""
     apply_url: str | None = None
     source: str | None = None
@@ -399,8 +403,52 @@ def _distance_to_similarity(dist: Any) -> float:
     return max(0.0, min(1.0, 1.0 - dist_f))
 
 
+_SLUG_SOURCE_ID_RE = re.compile(r"^(\d+)-")
+_URL_SOURCE_ID_RE = re.compile(r"/praca/(\d+)-")
+
+
+def _extract_source_id(slug: str | None, url: str | None, fallback_id: int) -> int:
+    """Extract monotonic source offer ID from slug/url for accurate chronological fallback."""
+    if slug:
+        m = _SLUG_SOURCE_ID_RE.match(slug)
+        if m:
+            return int(m.group(1))
+    if url:
+        m = _URL_SOURCE_ID_RE.search(url)
+        if m:
+            return int(m.group(1))
+    return int(fallback_id)
+
+
+def _offer_recency_key(offer: JobOfferModel | _OfferCandidate | JobOfferOut) -> tuple[int, float, int, int]:
+    """Return comparable chronological key: real `posted_at` first, then monotonic source_id, then DB id."""
+    posted = getattr(offer, "posted_at", None)
+    source_id = _extract_source_id(offer.slug, offer.url, offer.id)
+    if isinstance(posted, datetime):
+        aware = posted if posted.tzinfo is not None else posted.replace(tzinfo=UTC)
+        return (1, aware.timestamp(), source_id, int(offer.id))
+    return (0, 0.0, source_id, int(offer.id))
+
+
+def _pg_source_id_expr() -> Any:
+    """PostgreSQL SQL expression extracting numeric source ID prefix from slug, falling back to id."""
+    return case(
+        (
+            JobOfferModel.slug.op("~")("^[0-9]+-"),
+            cast(func.split_part(JobOfferModel.slug, "-", 1), BigInteger),
+        ),
+        else_=cast(JobOfferModel.id, BigInteger),
+    )
+
+
 def _row_to_candidate(row: Any) -> tuple[_OfferCandidate, float]:
-    """Convert a lightweight Stage-1 SQL row (11 columns + distance) to (_OfferCandidate, sim)."""
+    """Convert a lightweight Stage-1 SQL row (12 cols + distance, or legacy 11 + distance) to (_OfferCandidate, sim)."""
+    if len(row) >= 13:
+        posted_at = row[11]
+        distance_val = row[12]
+    else:
+        posted_at = None
+        distance_val = row[11]
     candidate = _OfferCandidate(
         id=int(row[0]),
         slug=str(row[1]),
@@ -413,9 +461,10 @@ def _row_to_candidate(row: Any) -> tuple[_OfferCandidate, float]:
         language=str(row[8]),
         keywords=list(row[9] or []),
         url=str(row[10]) if row[10] is not None else None,
+        posted_at=posted_at,
         description="",
     )
-    return candidate, _distance_to_similarity(row[11])
+    return candidate, _distance_to_similarity(distance_val)
 
 
 def build_pg_lexical_candidate_stmt(
@@ -423,8 +472,9 @@ def build_pg_lexical_candidate_stmt(
     query_vec: list[float] | None,
     limit: int = PG_CANDIDATE_POOL_PER_CHANNEL,
     seniority_values: tuple[str, ...] | None = None,
+    sort_by: str = "match_newest",
 ) -> Any:
-    """Build Stage-1 Channel A (JSONB GIN `?|` ordered by exact skill overlap count)."""
+    """Build Stage-1 Channel A (JSONB GIN `?|` ordered by relevance and/or chronological recency)."""
     terms_arr = cast(skill_terms, postgresql.ARRAY(Text))
     gin_filter = JobOfferModel.keywords.op("?|")(terms_arr)
     kw_elem = func.jsonb_array_elements_text(JobOfferModel.keywords).table_valued("value").alias("kw_elem")
@@ -435,15 +485,56 @@ def build_pg_lexical_candidate_stmt(
         .correlate(JobOfferModel)
         .scalar_subquery()
     )
+    src_id = _pg_source_id_expr()
     if query_vec:
         dist_expr = JobOfferModel.embedding.cosine_distance(query_vec)
         stmt = select(*_LIGHTWEIGHT_OFFER_COLUMNS, dist_expr.label("distance")).where(gin_filter)
         if seniority_values:
             stmt = stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_values))
+        if sort_by == "newest":
+            return stmt.order_by(
+                JobOfferModel.posted_at.desc().nulls_last(),
+                src_id.desc(),
+                overlap_count.desc(),
+                dist_expr.asc(),
+            ).limit(limit)
+        if sort_by == "oldest":
+            return stmt.order_by(
+                JobOfferModel.posted_at.asc().nulls_first(),
+                src_id.asc(),
+                overlap_count.desc(),
+                dist_expr.asc(),
+            ).limit(limit)
+        if sort_by == "match_newest":
+            return stmt.order_by(
+                overlap_count.desc(),
+                JobOfferModel.posted_at.desc().nulls_last(),
+                src_id.desc(),
+                dist_expr.asc(),
+            ).limit(limit)
         return stmt.order_by(overlap_count.desc(), dist_expr.asc(), JobOfferModel.id.desc()).limit(limit)
+
     stmt = select(*_LIGHTWEIGHT_OFFER_COLUMNS, literal(None, type_=Float).label("distance")).where(gin_filter)
     if seniority_values:
         stmt = stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_values))
+    if sort_by == "newest":
+        return stmt.order_by(
+            JobOfferModel.posted_at.desc().nulls_last(),
+            src_id.desc(),
+            overlap_count.desc(),
+        ).limit(limit)
+    if sort_by == "oldest":
+        return stmt.order_by(
+            JobOfferModel.posted_at.asc().nulls_first(),
+            src_id.asc(),
+            overlap_count.desc(),
+        ).limit(limit)
+    if sort_by == "match_newest":
+        return stmt.order_by(
+            overlap_count.desc(),
+            JobOfferModel.posted_at.desc().nulls_last(),
+            src_id.desc(),
+        ).limit(limit)
     return stmt.order_by(overlap_count.desc(), JobOfferModel.id.desc()).limit(limit)
 
 
@@ -465,11 +556,18 @@ def build_pg_vector_candidate_stmt(
 def build_pg_fallback_candidate_stmt(
     limit: int = PG_CANDIDATE_POOL_PER_CHANNEL,
     seniority_values: tuple[str, ...] | None = None,
+    sort_by: str = "match_newest",
 ) -> Any:
     """Build Stage-1 fallback query when neither skills nor query text are provided."""
     stmt = select(*_LIGHTWEIGHT_OFFER_COLUMNS, literal(None, type_=Float).label("distance"))
     if seniority_values:
         stmt = stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_values))
+    if sort_by == "oldest":
+        return stmt.order_by(
+            JobOfferModel.posted_at.asc().nulls_first(),
+            _pg_source_id_expr().asc(),
+            JobOfferModel.id.asc(),
+        ).limit(limit)
     return stmt.order_by(JobOfferModel.id.desc()).limit(limit)
 
 
@@ -490,6 +588,7 @@ def _offer_to_schema(model: JobOfferModel | _OfferCandidate) -> JobOfferOut:
         url=model.url,
         apply_url=getattr(model, "apply_url", None),
         source=getattr(model, "source", None),
+        posted_at=getattr(model, "posted_at", None),
     )
 
 
@@ -615,6 +714,7 @@ async def match_job_offers(
                 query_vec=query_vec if has_nonzero_query else None,
                 limit=PG_CANDIDATE_POOL_PER_CHANNEL,
                 seniority_values=seniority_db_values,
+                sort_by=request.sort_by,
             )
             _merge_rows(list((await session.execute(stmt_lex)).all()))
 
@@ -625,6 +725,7 @@ async def match_job_offers(
                     query_vec=query_vec if has_nonzero_query else None,
                     limit=PG_CANDIDATE_POOL_PER_CHANNEL,
                     seniority_values=seniority_db_values,
+                    sort_by=request.sort_by,
                 )
                 _merge_rows(list((await session.execute(stmt_lex_exp)).all()))
 
@@ -640,6 +741,7 @@ async def match_job_offers(
             stmt_fb = build_pg_fallback_candidate_stmt(
                 limit=PG_CANDIDATE_POOL_PER_CHANNEL,
                 seniority_values=seniority_db_values,
+                sort_by=request.sort_by,
             )
             _merge_rows(list((await session.execute(stmt_fb)).all()))
 
@@ -804,19 +906,55 @@ async def match_job_offers(
         )
         ranked_pairs.append((direct_count, item))
 
-    # Sort strictly by displayed match_pct first with deterministic offer.id tie-breaker
-    ranked_pairs.sort(
-        key=lambda pair: (
-            pair[1].match_pct,
-            pair[1].hybrid_score,
-            pair[0],
-            len(pair[1].matched_skills),
-            pair[1].skill_score,
-            pair[1].semantic_score,
-            pair[1].offer.id,
-        ),
-        reverse=True,
-    )
+    # Sort according to requested sort_by mode
+    if request.sort_by == "newest":
+        ranked_pairs.sort(
+            key=lambda pair: (
+                1 if (not direct_user_keys or len(pair[1].matched_skills) > 0) else 0,
+                _offer_recency_key(pair[1].offer),
+                pair[1].match_pct,
+                pair[1].hybrid_score,
+                pair[0],
+            ),
+            reverse=True,
+        )
+    elif request.sort_by == "oldest":
+        ranked_pairs.sort(
+            key=lambda pair: (
+                0 if (not direct_user_keys or len(pair[1].matched_skills) > 0) else 1,
+                _offer_recency_key(pair[1].offer),
+                -pair[1].match_pct,
+                -pair[1].hybrid_score,
+                -pair[0],
+            ),
+        )
+    elif request.sort_by == "match":
+        ranked_pairs.sort(
+            key=lambda pair: (
+                pair[1].match_pct,
+                pair[1].hybrid_score,
+                pair[0],
+                len(pair[1].matched_skills),
+                pair[1].skill_score,
+                pair[1].semantic_score,
+                _offer_recency_key(pair[1].offer),
+            ),
+            reverse=True,
+        )
+    else:
+        # Default "match_newest": highest match_pct first, newest published first on ties
+        ranked_pairs.sort(
+            key=lambda pair: (
+                pair[1].match_pct,
+                _offer_recency_key(pair[1].offer),
+                pair[1].hybrid_score,
+                pair[0],
+                len(pair[1].matched_skills),
+                pair[1].skill_score,
+                pair[1].semantic_score,
+            ),
+            reverse=True,
+        )
 
     capped_total = min(MAX_MATCH_RESULTS, len(ranked_pairs))
     top_items = [pair[1] for pair in ranked_pairs[:capped_total]]

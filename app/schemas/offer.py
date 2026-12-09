@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
@@ -10,6 +11,7 @@ MatchSkillStr = Annotated[str, StringConstraints(max_length=64)]
 
 OfferLanguage = Literal["pl", "en"]
 SeniorityLevel = Literal["junior", "mid", "senior"]
+OfferSortBy = Literal["match_newest", "match", "newest", "oldest"]
 
 
 class JobOfferOut(BaseModel):
@@ -27,6 +29,7 @@ class JobOfferOut(BaseModel):
     url: str | None = None
     apply_url: str | None = None
     source: str | None = None
+    posted_at: datetime | None = None
 
 
 class OfferMatchRequest(BaseModel):
@@ -34,6 +37,7 @@ class OfferMatchRequest(BaseModel):
     role: str = Field(default="", max_length=200)
     summary: str = Field(default="", max_length=4000)
     seniorities: list[SeniorityLevel] | None = Field(default=None, max_length=3)
+    sort_by: OfferSortBy = Field(default="match_newest")
     limit: int = Field(default=10, ge=1, le=50)
     offset: int = Field(default=0, ge=0, le=49)
 

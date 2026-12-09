@@ -135,13 +135,19 @@ async def ensure_postgres_keywords_jsonb(conn: AsyncConnection) -> None:
 
 
 async def ensure_offer_extra_columns(conn: AsyncConnection) -> None:
-    """Idempotently add `apply_url` and `source` columns to `job_offers` on existing DBs."""
+    """Idempotently add `apply_url`, `source`, and `posted_at` columns to `job_offers` on existing DBs."""
     if conn.dialect.name == "postgresql":
         await conn.execute(
             text("ALTER TABLE job_offers ADD COLUMN IF NOT EXISTS apply_url VARCHAR(300)")
         )
         await conn.execute(
             text("ALTER TABLE job_offers ADD COLUMN IF NOT EXISTS source VARCHAR(120)")
+        )
+        await conn.execute(
+            text("ALTER TABLE job_offers ADD COLUMN IF NOT EXISTS posted_at TIMESTAMPTZ")
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_job_offers_posted_at ON job_offers (posted_at)")
         )
         return
 
@@ -151,6 +157,8 @@ async def ensure_offer_extra_columns(conn: AsyncConnection) -> None:
         await conn.execute(text("ALTER TABLE job_offers ADD COLUMN apply_url VARCHAR(300)"))
     if "source" not in existing_cols:
         await conn.execute(text("ALTER TABLE job_offers ADD COLUMN source VARCHAR(120)"))
+    if "posted_at" not in existing_cols:
+        await conn.execute(text("ALTER TABLE job_offers ADD COLUMN posted_at DATETIME"))
 
 
 async def ensure_postgres_search_indexes(conn: AsyncConnection) -> None:
@@ -223,6 +231,11 @@ class DatabaseManager:
                                 "  SELECT 1 FROM information_schema.columns "
                                 "  WHERE table_schema = current_schema() "
                                 "  AND table_name = 'job_offers' AND column_name = 'source'"
+                                ") "
+                                "AND EXISTS ("
+                                "  SELECT 1 FROM information_schema.columns "
+                                "  WHERE table_schema = current_schema() "
+                                "  AND table_name = 'job_offers' AND column_name = 'posted_at'"
                                 ")"
                             )
                         )

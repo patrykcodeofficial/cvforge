@@ -6,6 +6,7 @@ import asyncio
 import json
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -72,6 +73,7 @@ class ParsedSyncedOffer:
     description: str
     apply_url: str | None = None
     source: str | None = None
+    posted_at: datetime | None = None
     is_expired: bool = False
 
 
@@ -329,6 +331,34 @@ async def resolve_offer_apply_url(
             await http.aclose()
 
 
+def _parse_posted_at_value(raw: Any) -> datetime | None:
+    """Safely parse Unix timestamp (s or ms) or ISO-8601 string into UTC datetime."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        ts = float(raw)
+        if ts > 1e12:
+            ts /= 1000.0
+        if 1_000_000_000 <= ts <= 4_102_444_800:
+            try:
+                return datetime.fromtimestamp(ts, tz=UTC)
+            except (OverflowError, OSError, ValueError):
+                return None
+        return None
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if not cleaned:
+            return None
+        if cleaned.isdigit():
+            return _parse_posted_at_value(int(cleaned))
+        try:
+            dt = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+            return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+        except ValueError:
+            return None
+    return None
+
+
 def parse_offer_page(html: str, entry: SitemapEntry) -> ParsedSyncedOffer:
     """Parse an eldorado offer HTML page (Next.js flight data first, JSON-LD fallback)."""
     job = extract_page_job(html)
@@ -359,6 +389,7 @@ def parse_offer_page(html: str, entry: SitemapEntry) -> ParsedSyncedOffer:
             if isinstance(raw_source, str) and raw_source.strip()
             else None
         )
+        posted_at = _parse_posted_at_value(job.get("postedAt"))
 
         return ParsedSyncedOffer(
             source_id=entry.id,
@@ -375,6 +406,7 @@ def parse_offer_page(html: str, entry: SitemapEntry) -> ParsedSyncedOffer:
             description=description,
             apply_url=apply_url,
             source=source,
+            posted_at=posted_at,
             is_expired=bool(job.get("isExpired", False)),
         )
 
@@ -423,6 +455,7 @@ def parse_offer_page(html: str, entry: SitemapEntry) -> ParsedSyncedOffer:
             language=language,
             keywords=keywords,
             description=description,
+            posted_at=_parse_posted_at_value(ld.get("datePosted")),
             is_expired=False,
         )
 
@@ -584,6 +617,8 @@ async def sync_eldorado_offers(
                                 existing_row.apply_url = parsed.apply_url
                             if parsed.source:
                                 existing_row.source = parsed.source
+                            if parsed.posted_at is not None:
+                                existing_row.posted_at = parsed.posted_at
                             existing_row.embedding = vector
                         else:
                             session.add(
@@ -601,6 +636,7 @@ async def sync_eldorado_offers(
                                     url=parsed.url,
                                     apply_url=parsed.apply_url,
                                     source=parsed.source,
+                                    posted_at=parsed.posted_at,
                                     embedding=vector,
                                 )
                             )

@@ -238,3 +238,4 @@ def test_alembic_upgrade_head_creates_apply_url_and_source(
 
     assert "apply_url" in cols
     assert "source" in cols
+    assert "posted_at" in cols

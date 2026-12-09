@@ -257,6 +257,57 @@
       display: inline-block;
     }
 
+    /* Compact Warm Sort Select */
+    .cvf-sort-select {
+      appearance: none;
+      -webkit-appearance: none;
+      color: #4A3B33;
+      background-color: rgba(255, 253, 250, 0.88);
+      border: 1px solid rgba(214, 146, 106, 0.28);
+      border-radius: 9999px;
+      padding: 0.24rem 1.75rem 0.24rem 0.72rem;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.35;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%238A7B72' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 0.6rem center;
+      transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+    }
+
+    .cvf-sort-select:hover {
+      color: #1F1815;
+      border-color: rgba(212, 108, 59, 0.45);
+      background-color: rgba(255, 254, 252, 0.98);
+    }
+
+    .cvf-sort-select:focus {
+      outline: none;
+      border-color: #D46C3B;
+      box-shadow: 0 0 0 3px rgba(212, 108, 59, 0.12);
+    }
+
+    /* High-contrast Editorial Salary Badge */
+    .cvf-salary-badge {
+      display: inline-flex;
+      align-items: center;
+      color: #14532D;
+      background-color: #EBF7EE;
+      border: 1px solid rgba(22, 101, 52, 0.24);
+      border-radius: 0.55rem;
+      padding: 0.22rem 0.58rem;
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1.3;
+      letter-spacing: -0.01em;
+    }
+
+    .cvf-salary-empty {
+      color: #A6968C;
+      font-size: 11.5px;
+      font-weight: 400;
+    }
+
     /* Floating Dropzone Surface */
     .cvf-dropzone {
       background-color: rgba(255, 253, 250, 0.88);
@@ -1079,7 +1130,7 @@
             <!-- Candidate Identity -->
             <div>
               <h2 id="summaryName" class="cvf-display text-[24px] font-semibold tracking-[-0.025em] cvf-ink leading-tight"></h2>
-              <p id="summaryRole" class="text-[14px] font-medium text-[#D46C3B] mt-1"></p>
+              <p id="summaryRole" class="text-[13px] font-medium text-[#D46C3B] mt-1 leading-snug [text-wrap:balance]"></p>
             </div>
 
             <!-- Blush-Apricot Clickable Skill Pills -->
@@ -1212,8 +1263,8 @@
     </section>
 
     <!-- RIGHT: Wide Spacious Canvas (~70% desktop width) -->
-    <section id="rightPane" class="cvf-split-right px-6 lg:px-14 xl:px-20 py-6 lg:py-7 flex flex-col">
-      <div class="cvf-print-container w-full max-w-[1040px] mx-auto flex flex-col gap-6 flex-1">
+    <section id="rightPane" class="cvf-split-right px-6 lg:px-12 xl:px-16 py-6 lg:py-7 flex flex-col">
+      <div class="cvf-print-container w-full max-w-[1140px] mx-auto flex flex-col gap-6 flex-1">
 
         <!-- BROWSE STAGE (Dopasowane oferty | Wklej własną ofertę) -->
         <div id="rightStateBrowse" class="cvf-no-print space-y-6 cvf-fade-in">
@@ -1257,23 +1308,37 @@
           <!-- MODE 1: Dopasowane oferty -->
           <div id="rightPanelOffers" class="space-y-4">
 
-            <!-- Summary + Multi-select Seniority Filter Bar -->
-            <div id="offersFilterBar" class="hidden flex flex-wrap items-center justify-between gap-2.5 px-1">
+            <!-- Summary + Multi-select Seniority Filter & Sort Bar -->
+            <div id="offersFilterBar" class="hidden flex flex-wrap items-center justify-between gap-3 px-1">
               <p id="offersSummaryLine" class="text-xs cvf-muted">10 dopasowanych ofert</p>
-              <div class="inline-flex items-center gap-1.5" role="group" aria-label="Filtr poziomu doświadczenia">
-                <span class="text-xs cvf-muted mr-0.5">Poziom:</span>
-                <button type="button" data-seniority="junior" aria-pressed="true" class="cvf-seniority-pill cvf-seniority-pill-active cursor-pointer">
-                  <svg class="cvf-seniority-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 6.4 4.8 9 9.8 3.2"/></svg>
-                  <span>Junior</span>
-                </button>
-                <button type="button" data-seniority="mid" aria-pressed="true" class="cvf-seniority-pill cvf-seniority-pill-active cursor-pointer">
-                  <svg class="cvf-seniority-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 6.4 4.8 9 9.8 3.2"/></svg>
-                  <span>Mid</span>
-                </button>
-                <button type="button" data-seniority="senior" aria-pressed="false" class="cvf-seniority-pill cursor-pointer">
-                  <svg class="cvf-seniority-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 6.4 4.8 9 9.8 3.2"/></svg>
-                  <span>Senior</span>
-                </button>
+              <div class="flex flex-wrap items-center gap-3">
+                <div class="inline-flex items-center gap-1.5" role="group" aria-label="Filtr poziomu doświadczenia">
+                  <span class="text-xs cvf-muted mr-0.5">Poziom:</span>
+                  <button type="button" data-seniority="junior" aria-pressed="true" class="cvf-seniority-pill cvf-seniority-pill-active cursor-pointer">
+                    <svg class="cvf-seniority-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 6.4 4.8 9 9.8 3.2"/></svg>
+                    <span>Junior</span>
+                  </button>
+                  <button type="button" data-seniority="mid" aria-pressed="true" class="cvf-seniority-pill cvf-seniority-pill-active cursor-pointer">
+                    <svg class="cvf-seniority-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 6.4 4.8 9 9.8 3.2"/></svg>
+                    <span>Mid</span>
+                  </button>
+                  <button type="button" data-seniority="senior" aria-pressed="false" class="cvf-seniority-pill cursor-pointer">
+                    <svg class="cvf-seniority-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 6.4 4.8 9 9.8 3.2"/></svg>
+                    <span>Senior</span>
+                  </button>
+                </div>
+
+                <span class="hidden sm:inline-block w-px h-4 bg-[rgba(214,146,106,0.28)]" aria-hidden="true"></span>
+
+                <label class="inline-flex items-center gap-1.5 text-xs cvf-muted">
+                  <span>Sortuj:</span>
+                  <select id="sortSelect" aria-label="Sortowanie ofert" class="cvf-sort-select cursor-pointer">
+                    <option value="match_newest" selected>Dopasowanie + najnowsze</option>
+                    <option value="match">Procent dopasowania</option>
+                    <option value="newest">Data dodania: najnowsze</option>
+                    <option value="oldest">Data dodania: najstarsze</option>
+                  </select>
+                </label>
               </div>
             </div>
 
@@ -1413,7 +1478,10 @@
             <header class="space-y-2.5">
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <h2 id="offerDetailTitle" class="cvf-display text-[22px] sm:text-[26px] font-semibold tracking-[-0.025em] cvf-ink leading-tight"></h2>
-                <span id="offerDetailMatchPct" class="cvf-mono text-xs font-semibold px-3 py-1 rounded-full tabular-nums whitespace-nowrap shrink-0"></span>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  <span id="offerDetailSalary" class="hidden cvf-salary-badge cvf-mono tabular-nums whitespace-nowrap"></span>
+                  <span id="offerDetailMatchPct" class="cvf-mono text-xs font-semibold px-3 py-1 rounded-full tabular-nums whitespace-nowrap"></span>
+                </div>
               </div>
               <p id="offerDetailMeta" class="text-[13px] cvf-secondary leading-relaxed"></p>
             </header>
@@ -1747,6 +1815,7 @@
       const MAX_PROFILE_SKILLS = 80;
       const ALL_SENIORITIES = ['junior', 'mid', 'senior'];
       const DEFAULT_SENIORITIES = ['junior', 'mid'];
+      const DEFAULT_SORT_BY = 'match_newest';
 
       /* ------------------------------------------------------------------
          2. Application State
@@ -1760,6 +1829,7 @@
         returnStageOnError: 'browse',
         langMode: 'auto',        // 'auto' | 'pl' | 'en'
         selectedSeniorities: DEFAULT_SENIORITIES.slice(),
+        sortBy: DEFAULT_SORT_BY, // 'match_newest' | 'match' | 'newest' | 'oldest'
         activeExample: null,
         usingCustomExperienceText: false,
         offersRevealed: false,
@@ -1878,6 +1948,7 @@
         rightPanelOffers: document.getElementById('rightPanelOffers'),
         offersFilterBar: document.getElementById('offersFilterBar'),
         seniorityButtons: Array.from(document.querySelectorAll('[data-seniority]')),
+        sortSelect: document.getElementById('sortSelect'),
         offersEmptyState: document.getElementById('offersEmptyState'),
         offersEmptyText: document.getElementById('offersEmptyText'),
         btnResetSeniorityFilter: document.getElementById('btnResetSeniorityFilter'),
@@ -1904,6 +1975,7 @@
         offerDetailApplyLink: document.getElementById('offerDetailApplyLink'),
         btnOfferDetailGenerate: document.getElementById('btnOfferDetailGenerate'),
         offerDetailTitle: document.getElementById('offerDetailTitle'),
+        offerDetailSalary: document.getElementById('offerDetailSalary'),
         offerDetailMatchPct: document.getElementById('offerDetailMatchPct'),
         offerDetailMeta: document.getElementById('offerDetailMeta'),
         offerDetailSkillsWrap: document.getElementById('offerDetailSkillsWrap'),
@@ -2417,7 +2489,8 @@
           skills: activeSkills.slice(),
           role: state.profile.role || '',
           summary: matchSummary,
-          seniorities: activeSeniorities
+          seniorities: activeSeniorities,
+          sort_by: state.sortBy || DEFAULT_SORT_BY
         };
         state.offersQuerySnapshot = snapshot;
         state.offersOffset = 0;
@@ -2433,6 +2506,7 @@
             skills: snapshot.skills,
             role: snapshot.role,
             summary: snapshot.summary,
+            sort_by: snapshot.sort_by,
             limit: OFFERS_PAGE_SIZE,
             offset: 0
           };
@@ -2519,6 +2593,7 @@
             skills: snapshot.skills,
             role: snapshot.role,
             summary: snapshot.summary,
+            sort_by: snapshot.sort_by || DEFAULT_SORT_BY,
             limit: OFFERS_PAGE_SIZE,
             offset: nextOffset
           };
@@ -2789,10 +2864,30 @@
         updateFormActionLinks();
       }
 
+      function isDisclosedSalary(salary) {
+        const s = String(salary || '').trim();
+        if (!s) return false;
+        const lower = s.toLowerCase();
+        return lower !== 'widełki niepodane' && lower !== 'widelki niepodane' && lower !== 'undisclosed';
+      }
+
+      function formatRelativeDatePl(isoStr) {
+        if (!isoStr) return '';
+        const dt = new Date(isoStr);
+        if (isNaN(dt.getTime())) return '';
+        const diffDays = Math.floor((Date.now() - dt.getTime()) / 86400000);
+        if (diffDays <= 0) return 'dzisiaj';
+        if (diffDays === 1) return 'wczoraj';
+        if (diffDays < 30) return diffDays + ' dni temu';
+        const d = String(dt.getDate()).padStart(2, '0');
+        const m = String(dt.getMonth() + 1).padStart(2, '0');
+        return d + '.' + m + '.' + dt.getFullYear();
+      }
+
       function createOfferRowElement(item, staggerIdx, shouldStagger) {
         const offer = item.offer;
         const row = document.createElement('div');
-        row.className = 'cvf-offer-row rounded-2xl px-5 py-4 grid grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1.25fr)_auto_auto_auto] xl:items-center gap-3.5 cursor-pointer' +
+        row.className = 'cvf-offer-row rounded-2xl px-5 py-4 grid grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1.1fr)_184px_56px_104px] xl:items-center gap-3.5 cursor-pointer' +
           (shouldStagger ? ' cvf-row-stagger' : '');
         row.setAttribute('role', 'button');
         row.setAttribute('tabindex', '0');
@@ -2828,19 +2923,30 @@
         const seniorityBadge = seniorityRaw && seniorityRaw.toLowerCase() !== 'other'
           ? seniorityRaw.charAt(0).toUpperCase() + seniorityRaw.slice(1).toLowerCase()
           : '';
+        const postedLabel = formatRelativeDatePl(offer.posted_at);
         const metaParts = [offer.company, offer.city, offer.work_mode];
         if (seniorityBadge) metaParts.push(seniorityBadge);
+        if (postedLabel) metaParts.push(postedLabel);
+
+        const hasSalary = isDisclosedSalary(offer.salary);
+        const salaryHtml = hasSalary
+          ? '<span class="cvf-salary-badge cvf-mono whitespace-nowrap tabular-nums">' + escapeHtml(offer.salary) + '</span>'
+          : '<span class="cvf-salary-empty whitespace-nowrap">' + escapeHtml(offer.salary || 'Widełki niepodane') + '</span>';
 
         row.innerHTML =
           '<div class="min-w-0">' +
             '<h3 class="text-[14.5px] font-semibold cvf-ink leading-snug">' + escapeHtml(offer.title) + '</h3>' +
             '<p class="text-xs cvf-muted mt-0.5">' + escapeHtml(metaParts.filter(Boolean).join(' · ')) + '</p>' +
           '</div>' +
-          '<div class="flex flex-wrap items-center gap-1.5">' + pillsHtml + '</div>' +
+          '<div class="flex flex-wrap items-center gap-1.5 min-w-0">' + pillsHtml + '</div>' +
           '<div class="flex items-center justify-between gap-3 xl:contents">' +
-            '<span class="cvf-mono text-xs cvf-secondary whitespace-nowrap tabular-nums">' + escapeHtml(offer.salary) + '</span>' +
-            '<span class="' + pctClass + ' cvf-mono text-xs font-semibold px-2.5 py-0.5 rounded-full tabular-nums whitespace-nowrap">' + item.match_pct + '%</span>' +
-            '<button type="button" data-gen-offer="' + escapeHtml(String(offer.id)) + '" class="cvf-btn-primary rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer">Generuj CV</button>' +
+            '<div class="xl:flex xl:justify-end">' + salaryHtml + '</div>' +
+            '<div class="xl:flex xl:justify-center">' +
+              '<span class="' + pctClass + ' cvf-mono text-xs font-semibold px-2.5 py-0.5 rounded-full tabular-nums whitespace-nowrap">' + item.match_pct + '%</span>' +
+            '</div>' +
+            '<div class="xl:flex xl:justify-end">' +
+              '<button type="button" data-gen-offer="' + escapeHtml(String(offer.id)) + '" class="cvf-btn-primary rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer">Generuj CV</button>' +
+            '</div>' +
           '</div>';
 
         row.addEventListener('click', function (e) {
@@ -2873,11 +2979,22 @@
         if (!item || !item.offer) return;
         const offer = item.offer;
         els.offerDetailTitle.textContent = offer.title || 'Oferta pracy';
-        els.offerDetailMeta.textContent = buildOfferMetaLine(offer);
+        const postedDetail = formatRelativeDatePl(offer.posted_at);
+        const detailMetaParts = [offer.company, offer.city, offer.work_mode, offer.seniority, postedDetail]
+          .filter(function (v) { return v && String(v).trim().toLowerCase() !== 'other'; });
+        els.offerDetailMeta.textContent = detailMetaParts.join(' · ');
+
+        if (isDisclosedSalary(offer.salary)) {
+          els.offerDetailSalary.textContent = offer.salary;
+          els.offerDetailSalary.classList.remove('hidden');
+        } else {
+          els.offerDetailSalary.textContent = '';
+          els.offerDetailSalary.classList.add('hidden');
+        }
 
         const pct = Number(item.match_pct || 0);
         const pctClass = pct >= 60 ? 'cvf-match-high' : 'cvf-match-mid';
-        els.offerDetailMatchPct.className = pctClass + ' cvf-mono text-xs font-semibold px-3 py-1 rounded-full tabular-nums whitespace-nowrap shrink-0';
+        els.offerDetailMatchPct.className = pctClass + ' cvf-mono text-xs font-semibold px-3 py-1 rounded-full tabular-nums whitespace-nowrap';
         els.offerDetailMatchPct.textContent = pct + '% dopasowania';
 
         renderAllSkillChips(
@@ -4145,6 +4262,8 @@
         els.formHintBanner.classList.add('hidden');
         hideValidationAlert();
         state.selectedSeniorities = DEFAULT_SENIORITIES.slice();
+        state.sortBy = DEFAULT_SORT_BY;
+        if (els.sortSelect) els.sortSelect.value = DEFAULT_SORT_BY;
         renderSeniorityButtons();
         renderExamplePills();
         renderOfferMeta();
@@ -4605,6 +4724,15 @@
           }
         });
       });
+
+      if (els.sortSelect) {
+        els.sortSelect.addEventListener('change', function () {
+          state.sortBy = els.sortSelect.value || DEFAULT_SORT_BY;
+          if (state.appStage === 'workspace' && getActiveSkills().length > 0) {
+            fetchMatchedOffers(false);
+          }
+        });
+      }
 
       els.btnResetSeniorityFilter.addEventListener('click', function () {
         state.selectedSeniorities = ALL_SENIORITIES.slice();
