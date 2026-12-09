@@ -631,6 +631,7 @@ async def match_job_offers(
                     JobOfferModel.description,
                     JobOfferModel.apply_url,
                     JobOfferModel.source,
+                    JobOfferModel.posted_at,
                 ).where(JobOfferModel.id.in_(page_ids))
                 desc_rows = (await session.execute(desc_stmt)).all()
                 meta_by_id = {
@@ -638,15 +639,18 @@ async def match_job_offers(
                         str(row[1] or ""),
                         row[2] if len(row) > 2 else None,
                         row[3] if len(row) > 3 else None,
+                        row[4] if len(row) > 4 else None,
                     )
                     for row in desc_rows
                 }
                 for item in page_items:
                     if item.offer.id in meta_by_id:
-                        desc, apply_url, source = meta_by_id[item.offer.id]
+                        desc, apply_url, source, posted_at = meta_by_id[item.offer.id]
                         item.offer.description = desc
                         item.offer.apply_url = apply_url
                         item.offer.source = source
+                        if posted_at is not None:
+                            item.offer.posted_at = posted_at
             return OfferMatchResponse(
                 total_offers=cached_total_offers,
                 offset=request.offset,
@@ -975,6 +979,7 @@ async def match_job_offers(
             JobOfferModel.description,
             JobOfferModel.apply_url,
             JobOfferModel.source,
+            JobOfferModel.posted_at,
         ).where(JobOfferModel.id.in_(page_ids))
         desc_rows = (await session.execute(desc_stmt)).all()
         meta_by_id = {
@@ -982,15 +987,18 @@ async def match_job_offers(
                 str(row[1] or ""),
                 row[2] if len(row) > 2 else None,
                 row[3] if len(row) > 3 else None,
+                row[4] if len(row) > 4 else None,
             )
             for row in desc_rows
         }
         for item in page_items:
             if item.offer.id in meta_by_id:
-                desc, apply_url, source = meta_by_id[item.offer.id]
+                desc, apply_url, source, posted_at = meta_by_id[item.offer.id]
                 item.offer.description = desc
                 item.offer.apply_url = apply_url
                 item.offer.source = source
+                if posted_at is not None:
+                    item.offer.posted_at = posted_at
 
     return OfferMatchResponse(
         total_offers=total_offers,

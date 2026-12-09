@@ -509,10 +509,10 @@ def _default_demo_profile() -> CandidateProfile:
     return CandidateProfile(
         file_name="Patryk_Mikolajczak_CV.pdf",
         name="Patryk Mikołajczak",
-        email="patrykcodegh@example.com",
+        email="patrykcodegh@gmail.com",
         phone="512 476 919",
-        location="Warszawa",
-        location_en="Warsaw, Poland",
+        location="Biała Podlaska",
+        location_en="Biała Podlaska, Poland",
         role="Fullstack Developer (React, TypeScript, Python, AI)",
         summary=(
             "Samouk, fullstack developer (React, TypeScript, Python) skupiony na integracjach AI. "

@@ -37,6 +37,7 @@ from app.services.sync import (  # noqa: E402
     _format_salaries,
     _format_work_mode,
     _normalize_keywords,
+    _parse_posted_at_value,
 )
 
 DEFAULT_SOURCE_PATH = r"C:\WebSeoProjects\JobNow\mcp\.data\jobnow.sqlite"
@@ -98,6 +99,8 @@ def _transform_source_row(
     embedding = embedder.embed_sync(embed_text)
 
     raw_source = str(row["source"] or "").strip()[:120] or None
+    row_cols = set(row.keys())
+    posted_at = _parse_posted_at_value(row["posted_at"]) if "posted_at" in row_cols else None
     return {
         "slug": raw_slug,
         "title": title,
@@ -111,6 +114,7 @@ def _transform_source_row(
         "description": description,
         "url": url_str,
         "source": raw_source,
+        "posted_at": posted_at,
         "embedding": embedding,
     }
 
@@ -152,6 +156,7 @@ async def _bulk_upsert_batch(
             "description": stmt.excluded.description,
             "url": stmt.excluded.url,
             "source": stmt.excluded.source,
+            "posted_at": stmt.excluded.posted_at,
             "embedding": stmt.excluded.embedding,
         },
     )
@@ -195,7 +200,7 @@ async def import_jobnow_offers(
 
         query = (
             "SELECT id, slug, url, title, company, seniority, work_modes, "
-            "cities, keywords, salaries, description, source "
+            "cities, keywords, salaries, description, source, posted_at "
             "FROM offers WHERE is_expired = 0 ORDER BY id DESC"
         )
         params: tuple[Any, ...] = ()

@@ -14,7 +14,12 @@ from alembic import command
 from app.api import routes
 from app.db.models import JobOfferModel
 from app.db.session import DatabaseManager
-from app.services.sync import extract_apply_url_from_job, resolve_offer_apply_url
+from app.schemas.offer import JobOfferOut
+from app.services.sync import (
+    extract_apply_url_from_job,
+    hydrate_missing_offer_dates,
+    resolve_offer_apply_url,
+)
 
 
 def test_extract_apply_url_from_job_variants() -> None:
@@ -239,3 +244,67 @@ def test_alembic_upgrade_head_creates_apply_url_and_source(
     assert "apply_url" in cols
     assert "source" in cols
     assert "posted_at" in cols
+
+
+@pytest.mark.asyncio
+async def test_hydrate_missing_offer_dates_caches_posted_at_and_apply_url(
+    db_manager: DatabaseManager,
+) -> None:
+    async with db_manager.session_factory() as session:
+        row = JobOfferModel(
+            slug="497999-python-ai-dev",
+            title="Python AI Dev",
+            company="Acme AI",
+            city="Warszawa",
+            work_mode="Zdalnie",
+            salary="14 000 – 18 000 PLN",
+            seniority="mid",
+            language="pl",
+            keywords=["Python", "FastAPI"],
+            description="Build AI services.",
+            url="https://czyjesteldorado.pl/praca/497999-python-ai-dev",
+            posted_at=None,
+            embedding=[0.0] * 64,
+        )
+        session.add(row)
+        await session.commit()
+        await session.refresh(row)
+        offer_id = row.id
+
+    flight_chunk = json.dumps(
+        '1:["$","div",null,{"job":{"id":497999,"uid":"AbCdEf123456","postedAt":1796633065,'
+        '"url":"/redirect/AbCdEf123456","source":"justjoin.it"}}]\n'
+    )
+    html = f"<script>self.__next_f.push([1,{flight_chunk}])</script>"
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, text=html))
+
+    dto = JobOfferOut(
+        id=offer_id,
+        slug="497999-python-ai-dev",
+        title="Python AI Dev",
+        company="Acme AI",
+        city="Warszawa",
+        work_mode="Zdalnie",
+        salary="14 000 – 18 000 PLN",
+        seniority="mid",
+        language="pl",
+        keywords=["Python", "FastAPI"],
+        description="Build AI services.",
+        url="https://czyjesteldorado.pl/praca/497999-python-ai-dev",
+        posted_at=None,
+    )
+    async with httpx.AsyncClient(transport=transport) as mock_http:
+        updated = await hydrate_missing_offer_dates([dto], db_manager, client=mock_http)
+
+    assert updated == 1
+    assert dto.posted_at is not None
+    assert dto.posted_at.year == 2026
+    assert dto.apply_url == "https://czyjesteldorado.pl/redirect/AbCdEf123456"
+    assert dto.source == "justjoin.it"
+
+    async with db_manager.session_factory() as check_session:
+        saved = await check_session.get(JobOfferModel, offer_id)
+        assert saved is not None
+        assert saved.posted_at is not None
+        assert saved.apply_url == "https://czyjesteldorado.pl/redirect/AbCdEf123456"
+        assert saved.source == "justjoin.it"

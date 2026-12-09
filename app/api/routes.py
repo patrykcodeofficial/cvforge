@@ -45,7 +45,12 @@ from app.services.matching import clear_match_cache, match_job_offers
 from app.services.pdf_export import is_weasyprint_available, render_pdf_bytes_async
 from app.services.pdf_parser import parse_freeform_experience_text, parse_pdf_bytes
 from app.services.skills import slugify
-from app.services.sync import SyncResult, resolve_offer_apply_url, sync_eldorado_offers
+from app.services.sync import (
+    SyncResult,
+    hydrate_missing_offer_dates,
+    resolve_offer_apply_url,
+    sync_eldorado_offers,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -263,7 +268,20 @@ async def match_offers(
 ) -> OfferMatchResponse:
     """Run hybrid exact/alias + semantic vector matching against indexed IT job offers."""
     embedder = get_embedding_provider(settings)
-    return await match_job_offers(session=session, request=req, embedder=embedder)
+    result = await match_job_offers(session=session, request=req, embedder=embedder)
+    if any(
+        m.offer.posted_at is None
+        and (m.offer.url or "").startswith("https://czyjesteldorado.pl/praca/")
+        for m in result.matches
+    ):
+        # Release the read session before bounded concurrent HTTP date hydration
+        if session.in_transaction():
+            await session.rollback()
+        await hydrate_missing_offer_dates(
+            [m.offer for m in result.matches],
+            get_db_manager(),
+        )
+    return result
 
 
 @router.get(

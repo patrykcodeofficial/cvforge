@@ -331,6 +331,118 @@ async def resolve_offer_apply_url(
             await http.aclose()
 
 
+async def hydrate_missing_offer_dates(
+    offers: list[Any],
+    db_manager: Any,
+    *,
+    client: httpx.AsyncClient | None = None,
+    timeout_seconds: float = 2.5,
+    max_items: int = 10,
+) -> int:
+    """Lazily fetch and cache real `posted_at` (plus apply_url/source) for displayed eldorado offers.
+
+    Runs concurrently within a strict bounded time budget so slow upstream pages never block UI,
+    keeps any partial results that complete in time, and persists them permanently to DB.
+    """
+    targets = [
+        offer
+        for offer in offers
+        if getattr(offer, "posted_at", None) is None
+        and isinstance(getattr(offer, "url", None), str)
+        and str(offer.url).startswith("https://czyjesteldorado.pl/praca/")
+    ][:max_items]
+    if not targets:
+        return 0
+
+    owns_client = client is None
+    http = client or httpx.AsyncClient(
+        timeout=httpx.Timeout(min(timeout_seconds, 2.4), connect=1.5),
+        limits=httpx.Limits(max_connections=8, max_keepalive_connections=6),
+        headers={"User-Agent": USER_AGENT, "Accept": "text/html,*/*;q=0.8"},
+    )
+    sem = asyncio.Semaphore(6)
+
+    async def _fetch_meta(offer: Any) -> tuple[Any, datetime | None, str | None, str | None]:
+        async with sem:
+            try:
+                html = await _fetch_text(http, str(offer.url), allowed_host="czyjesteldorado.pl")
+            except Exception:
+                return (offer, None, None, None)
+            job = extract_page_job(html)
+            if job is not None:
+                posted = _parse_posted_at_value(job.get("postedAt"))
+                apply_url = extract_apply_url_from_job(job)
+                raw_source = job.get("source")
+                source = (
+                    str(raw_source).strip()[:120]
+                    if isinstance(raw_source, str) and raw_source.strip()
+                    else None
+                )
+                return (offer, posted, apply_url, source)
+            ld = extract_json_ld_job_posting(html)
+            if ld is not None:
+                return (offer, _parse_posted_at_value(ld.get("datePosted")), None, None)
+            return (offer, None, None, None)
+
+    resolved: list[tuple[Any, datetime | None, str | None, str | None]] = []
+    try:
+        tasks = [asyncio.create_task(_fetch_meta(offer)) for offer in targets]
+        done, pending = await asyncio.wait(tasks, timeout=timeout_seconds)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        for task in done:
+            try:
+                item = task.result()
+            except Exception:
+                continue
+            if item[1] is not None or item[2] or item[3]:
+                resolved.append(item)
+    finally:
+        if owns_client:
+            await http.aclose()
+
+    if not resolved:
+        return 0
+
+    # Update in-memory response objects immediately
+    updates_by_id: dict[int, tuple[datetime | None, str | None, str | None]] = {}
+    for offer, posted, apply_url, source in resolved:
+        if posted is not None:
+            offer.posted_at = posted
+        if apply_url and not getattr(offer, "apply_url", None):
+            offer.apply_url = apply_url
+        if source and not getattr(offer, "source", None):
+            offer.source = source
+        updates_by_id[int(offer.id)] = (posted, apply_url, source)
+
+    # Persist permanently to DB in one short-lived session (never fail the match response on DB error)
+    try:
+        async with db_manager.session_factory() as update_session:
+            rows = (
+                await update_session.scalars(
+                    select(JobOfferModel).where(JobOfferModel.id.in_(list(updates_by_id.keys())))
+                )
+            ).all()
+            changed = 0
+            for row in rows:
+                posted, apply_url, source = updates_by_id[int(row.id)]
+                if posted is not None and row.posted_at is None:
+                    row.posted_at = posted
+                    changed += 1
+                if apply_url and not row.apply_url:
+                    row.apply_url = apply_url[:300]
+                if source and not row.source:
+                    row.source = source[:120]
+            if changed > 0 or rows:
+                await update_session.commit()
+    except Exception:
+        pass
+
+    return len(updates_by_id)
+
+
 def _parse_posted_at_value(raw: Any) -> datetime | None:
     """Safely parse Unix timestamp (s or ms) or ISO-8601 string into UTC datetime."""
     if raw is None or isinstance(raw, bool):

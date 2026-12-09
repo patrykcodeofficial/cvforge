@@ -2871,17 +2871,24 @@
         return lower !== 'widełki niepodane' && lower !== 'widelki niepodane' && lower !== 'undisclosed';
       }
 
+      function formatExactDatePl(isoStr) {
+        if (!isoStr) return '';
+        const dt = new Date(isoStr);
+        if (isNaN(dt.getTime())) return '';
+        const d = String(dt.getDate()).padStart(2, '0');
+        const m = String(dt.getMonth() + 1).padStart(2, '0');
+        return d + '.' + m + '.' + dt.getFullYear();
+      }
+
       function formatRelativeDatePl(isoStr) {
         if (!isoStr) return '';
         const dt = new Date(isoStr);
         if (isNaN(dt.getTime())) return '';
         const diffDays = Math.floor((Date.now() - dt.getTime()) / 86400000);
-        if (diffDays <= 0) return 'dzisiaj';
-        if (diffDays === 1) return 'wczoraj';
+        if (diffDays <= 0) return 'Dzisiaj';
+        if (diffDays === 1) return 'Wczoraj';
         if (diffDays < 30) return diffDays + ' dni temu';
-        const d = String(dt.getDate()).padStart(2, '0');
-        const m = String(dt.getMonth() + 1).padStart(2, '0');
-        return d + '.' + m + '.' + dt.getFullYear();
+        return formatExactDatePl(isoStr);
       }
 
       function createOfferRowElement(item, staggerIdx, shouldStagger) {
@@ -2924,9 +2931,13 @@
           ? seniorityRaw.charAt(0).toUpperCase() + seniorityRaw.slice(1).toLowerCase()
           : '';
         const postedLabel = formatRelativeDatePl(offer.posted_at);
+        const postedExact = formatExactDatePl(offer.posted_at);
         const metaParts = [offer.company, offer.city, offer.work_mode];
         if (seniorityBadge) metaParts.push(seniorityBadge);
-        if (postedLabel) metaParts.push(postedLabel);
+        const dateChipHtml = postedLabel
+          ? ' · <span class="text-[#6E5E55] font-medium whitespace-nowrap" title="Dodano: ' +
+            escapeHtml(postedExact) + '">' + escapeHtml(postedLabel) + '</span>'
+          : '';
 
         const hasSalary = isDisclosedSalary(offer.salary);
         const salaryHtml = hasSalary
@@ -2936,7 +2947,7 @@
         row.innerHTML =
           '<div class="min-w-0">' +
             '<h3 class="text-[14.5px] font-semibold cvf-ink leading-snug">' + escapeHtml(offer.title) + '</h3>' +
-            '<p class="text-xs cvf-muted mt-0.5">' + escapeHtml(metaParts.filter(Boolean).join(' · ')) + '</p>' +
+            '<p class="text-xs cvf-muted mt-0.5">' + escapeHtml(metaParts.filter(Boolean).join(' · ')) + dateChipHtml + '</p>' +
           '</div>' +
           '<div class="flex flex-wrap items-center gap-1.5 min-w-0">' + pillsHtml + '</div>' +
           '<div class="flex items-center justify-between gap-3 xl:contents">' +
