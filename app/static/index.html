@@ -3306,6 +3306,9 @@
         );
         els.cvMessageCard.classList.toggle('hidden', !hasMsg);
         els.btnJumpMessage.classList.toggle('hidden', !hasMsg);
+        if (hasMsg) {
+          requestAnimationFrame(autoResizeMessageTextarea);
+        }
         els.btnBackToOffers.textContent = isRunning ? '← Anuluj' : '← Wróć do ofert';
         if (isRunning) {
           els.btnSkipTypewriter.classList.add('hidden');
@@ -3814,16 +3817,19 @@
         const appMsg = typeof cv.application_message === 'string' ? cv.application_message.trim() : '';
         els.cvMessageHeading.textContent = isEn ? 'Message to recruiter' : 'Wiadomość do rekrutera';
         els.cvMessageTextarea.value = appMsg;
-        autoResizeMessageTextarea();
         const showMsg = state.rightStage === 'result' && Boolean(appMsg);
         els.cvMessageCard.classList.toggle('hidden', !showMsg);
         els.btnJumpMessage.classList.toggle('hidden', !showMsg);
+        if (showMsg) {
+          autoResizeMessageTextarea();
+          requestAnimationFrame(autoResizeMessageTextarea);
+        }
       }
 
       function autoResizeMessageTextarea() {
         if (!els.cvMessageTextarea) return;
         els.cvMessageTextarea.style.height = 'auto';
-        const nextH = Math.max(96, els.cvMessageTextarea.scrollHeight + 2);
+        const nextH = Math.max(108, els.cvMessageTextarea.scrollHeight + 8);
         els.cvMessageTextarea.style.height = nextH + 'px';
       }
 
