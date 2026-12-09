@@ -40,9 +40,8 @@ from app.schemas.offer import OfferMatchRequest, OfferMatchResponse
 from app.schemas.profile import CandidateProfile
 from app.services.ats_renderer import check_one_page_fit_async, render_cv_html
 from app.services.embeddings import get_embedding_provider
-from app.services.llm import draft_stream_context, get_llm_provider
+from app.services.llm import get_llm_provider
 from app.services.matching import clear_match_cache, match_job_offers
-from app.services.partial_json import build_partial_cv_preview
 from app.services.pdf_export import is_weasyprint_available, render_pdf_bytes_async
 from app.services.pdf_parser import parse_freeform_experience_text, parse_pdf_bytes
 from app.services.skills import slugify
@@ -411,119 +410,57 @@ async def generate_cv_stream(
     async def event_stream() -> AsyncIterator[str]:
         started = time.perf_counter()
         merged_state: dict[str, Any] = dict(initial_state)
-        partial_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=64)
-
-        async def on_draft_partial(event: dict[str, Any]) -> None:
-            parsed_offer = merged_state.get("parsed_offer")
-            if parsed_offer is None:
-                return
-            partial_draft = event.get("partial")
-            if not isinstance(partial_draft, dict):
-                return
-            preview_cv, active_field = build_partial_cv_preview(
-                partial_draft=partial_draft,
-                profile=initial_state["profile"],
-                offer=parsed_offer,
-            )
-            payload = {
-                "attempt": int(event.get("attempt", 1)),
-                "model": str(event.get("model", "")),
-                "activeField": active_field,
-                "cv": preview_cv,
-            }
-            if partial_queue.full():
-                with contextlib.suppress(asyncio.QueueEmpty):
-                    partial_queue.get_nowait()
-            with contextlib.suppress(asyncio.QueueFull):
-                partial_queue.put_nowait(payload)
 
         try:
-            with draft_stream_context(on_draft_partial):
-                stream_iter = graph.astream(initial_state, stream_mode="updates").__aiter__()
-            pending_graph: asyncio.Task[Any] | None = None
-            pending_partial: asyncio.Task[dict[str, Any]] | None = None
+            stream_iter = graph.astream(initial_state, stream_mode="updates").__aiter__()
+            pending_next: asyncio.Task[Any] | None = None
             try:
                 while True:
-                    if pending_graph is None:
-                        with draft_stream_context(on_draft_partial):
-                            pending_graph = asyncio.create_task(stream_iter.__anext__())
-                    if pending_partial is None:
-                        pending_partial = asyncio.create_task(partial_queue.get())
-
-                    done, _ = await asyncio.wait(
-                        {pending_graph, pending_partial},
-                        timeout=SSE_HEARTBEAT_SECONDS,
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
+                    if pending_next is None:
+                        pending_next = asyncio.create_task(stream_iter.__anext__())
+                    done, _ = await asyncio.wait({pending_next}, timeout=SSE_HEARTBEAT_SECONDS)
                     if not done:
                         yield ": ping\n\n"
                         continue
+                    task = pending_next
+                    pending_next = None
+                    try:
+                        chunk = task.result()
+                    except StopAsyncIteration:
+                        break
 
-                    if pending_partial in done:
-                        partial_payload = pending_partial.result()
-                        pending_partial = None
-                        yield _format_sse("partial", partial_payload)
-                        while True:
-                            try:
-                                extra_partial = partial_queue.get_nowait()
-                            except asyncio.QueueEmpty:
-                                break
-                            yield _format_sse("partial", extra_partial)
+                    for node_name, update in chunk.items():
+                        if isinstance(update, dict):
+                            merged_state.update(update)
+                        step_payload: dict[str, Any] = {
+                            "node": node_name,
+                            "status": "done",
+                            "attempt": int(merged_state.get("attempt", 1)),
+                        }
+                        if node_name == "parse_offer" and "parsed_offer" in merged_state:
+                            step_payload["language"] = merged_state["parsed_offer"].language
+                            step_payload["skillsCount"] = len(
+                                merged_state["parsed_offer"].required_skills
+                            )
+                        elif node_name == "match_evidence" and "matched_evidence" in merged_state:
+                            step_payload["matchedSkills"] = len(
+                                merged_state["matched_evidence"].matched_skills
+                            )
+                        elif node_name == "verify_and_fit":
+                            step_payload["fitsOnePage"] = bool(
+                                merged_state.get("fits_one_page", True)
+                            )
+                            step_payload["violations"] = len(
+                                merged_state.get("validation_errors") or []
+                            )
 
-                    if pending_graph in done:
-                        if pending_partial is not None and pending_partial.done():
-                            with contextlib.suppress(Exception):
-                                yield _format_sse("partial", pending_partial.result())
-                            pending_partial = None
-                        while True:
-                            try:
-                                extra_partial = partial_queue.get_nowait()
-                            except asyncio.QueueEmpty:
-                                break
-                            yield _format_sse("partial", extra_partial)
-
-                        task = pending_graph
-                        pending_graph = None
-                        try:
-                            chunk = task.result()
-                        except StopAsyncIteration:
-                            break
-
-                        for node_name, update in chunk.items():
-                            if isinstance(update, dict):
-                                merged_state.update(update)
-                            step_payload: dict[str, Any] = {
-                                "node": node_name,
-                                "status": "done",
-                                "attempt": int(merged_state.get("attempt", 1)),
-                            }
-                            if node_name == "parse_offer" and "parsed_offer" in merged_state:
-                                step_payload["language"] = merged_state["parsed_offer"].language
-                                step_payload["skillsCount"] = len(
-                                    merged_state["parsed_offer"].required_skills
-                                )
-                            elif node_name == "match_evidence" and "matched_evidence" in merged_state:
-                                step_payload["matchedSkills"] = len(
-                                    merged_state["matched_evidence"].matched_skills
-                                )
-                            elif node_name == "verify_and_fit":
-                                step_payload["fitsOnePage"] = bool(
-                                    merged_state.get("fits_one_page", True)
-                                )
-                                step_payload["violations"] = len(
-                                    merged_state.get("validation_errors") or []
-                                )
-
-                            yield _format_sse("step", step_payload)
+                        yield _format_sse("step", step_payload)
             finally:
-                for pending in (pending_graph, pending_partial):
-                    if pending is not None:
-                        if not pending.done():
-                            pending.cancel()
-                        with contextlib.suppress(
-                            asyncio.CancelledError, StopAsyncIteration, Exception
-                        ):
-                            await pending
+                if pending_next is not None:
+                    if not pending_next.done():
+                        pending_next.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration, Exception):
+                        await pending_next
                 aclose = getattr(stream_iter, "aclose", None)
                 if callable(aclose):
                     with contextlib.suppress(Exception):
