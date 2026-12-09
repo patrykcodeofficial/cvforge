@@ -1092,7 +1092,7 @@
               <input
                 id="inputName"
                 type="text"
-                placeholder="np. Patryk Kowalski"
+                placeholder="np. Patryk Mikołajczak"
                 class="cvf-input w-full rounded-xl px-3.5 py-2.5 text-[13px]"
               />
             </label>
@@ -1102,7 +1102,7 @@
               <input
                 id="inputRole"
                 type="text"
-                placeholder="np. Junior Frontend Developer"
+                placeholder="np. Fullstack Developer (React, Python, AI)"
                 class="cvf-input w-full rounded-xl px-3.5 py-2.5 text-[13px]"
               />
             </label>
@@ -1129,7 +1129,7 @@
             <textarea
               id="inputExperience"
               rows="5"
-              placeholder="Doświadczenie:&#10;Frontend Intern · Studio Cyfrowe, Warszawa (06.2025 – 09.2025)&#10;- Komponenty UI w React, TypeScript i Tailwind CSS&#10;&#10;Projekty:&#10;JobNow · agregator ofert IT (Python, FastAPI, PostgreSQL)"
+              placeholder="Doświadczenie:&#10;Fullstack Developer (React + Xano) · Qasttor, zdalnie (06.2025 – 09.2025)&#10;- Budowałem serwery MCP łączące aplikację z modelami AI&#10;&#10;Projekty:&#10;JobNow · serwer MCP do dopasowywania ofert IT i CV (TypeScript, Python, FastAPI)"
               class="cvf-input w-full rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed resize-y"
             ></textarea>
           </label>
@@ -2487,7 +2487,7 @@
           state.leftMode = 'pdf';
           state.pdfStage = 'parsing';
           renderLeftMode();
-          els.parsingFilename.textContent = 'Patryk_Kowalski_CV_2025.pdf';
+          els.parsingFilename.textContent = 'Patryk_Mikolajczak_CV.pdf';
           els.parsingPercent.textContent = '24%';
           els.parsingProgressBar.style.width = '24%';
           els.parsingStageText.textContent = 'Odczyt pliku PDF…';
@@ -2500,6 +2500,9 @@
           if (loadSeq !== state.profileLoadSeq) return;
 
           if (showProgressAnim) {
+            if (profile.file_name) {
+              els.parsingFilename.textContent = profile.file_name;
+            }
             els.parsingPercent.textContent = '72%';
             els.parsingProgressBar.style.width = '72%';
             els.parsingStageText.textContent = 'Ekstrakcja umiejętności i doświadczenia…';

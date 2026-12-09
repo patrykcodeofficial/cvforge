@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from app.db.models import JobOfferModel
-from app.db.seed import get_demo_profile
 from app.db.session import DatabaseManager
 from app.schemas.cv import (
     SkillGroup,
@@ -14,6 +13,7 @@ from app.schemas.cv import (
     TailoredProjectItem,
 )
 from app.schemas.offer import OfferMatchRequest
+from app.schemas.profile import CandidateProfile, ExperienceEntry, ProjectEntry
 from app.services.embeddings import LocalHashEmbeddingProvider
 from app.services.matching import match_job_offers
 from app.services.skills import expand_implied_skills
@@ -29,29 +29,47 @@ def test_implied_skills_expansion_does_not_relax_cv_validator() -> None:
     assert "rest api" in expanded
     assert "react" in expanded
 
-    # Demo profile has PostgreSQL, TypeScript, Tailwind CSS, FastAPI, MCP — NOT SQL, JavaScript, HTML/CSS, AI/LLM
-    profile = get_demo_profile()
+    # Explicit fixture has PostgreSQL, TypeScript, FastAPI, MCP — NOT SQL or JavaScript
+    profile = CandidateProfile(
+        name="Jan Testowy",
+        role="Junior Full-Stack & AI Developer",
+        skills=["React", "TypeScript", "Python", "FastAPI", "PostgreSQL", "MCP"],
+        experience=[
+            ExperienceEntry(
+                id="exp-test",
+                role="Frontend Developer",
+                company="Test Studio",
+                start="2025-06",
+                end="2025-09",
+                highlights=["Budowałem komponenty UI w React i TypeScript."],
+            )
+        ],
+        projects=[
+            ProjectEntry(
+                id="proj-test",
+                name="TestApp",
+                description="Backend w Python i FastAPI",
+                highlights=["Zbudowałem backend w Python, FastAPI i PostgreSQL z serwerem MCP."],
+            )
+        ],
+    )
     draft_with_implied_skills = TailoredCvDraft(
         language="pl",
         headline="Junior Full-Stack & AI Developer",
-        summary="Junior Full-Stack & AI Developer z doświadczeniem w React i Python.",
+        summary="Tworzę aplikacje w React i Python.",
         skills=[
             SkillGroup(name="Core", skills=["React", "SQL", "JavaScript"]),
         ],
         experience=[
             TailoredExperienceItem(
-                id="exp-studio-cyfrowe",
-                highlights=[
-                    "Budowa modularnych komponentów UI w React, TypeScript i Tailwind CSS.",
-                ],
+                id="exp-test",
+                highlights=["Budowałem komponenty UI w React i TypeScript."],
             )
         ],
         projects=[
             TailoredProjectItem(
-                id="proj-jobnow",
-                highlights=[
-                    "Backend w Python, FastAPI i PostgreSQL z serwerem MCP.",
-                ],
+                id="proj-test",
+                highlights=["Zbudowałem backend w Python, FastAPI i PostgreSQL z serwerem MCP."],
             )
         ],
     )

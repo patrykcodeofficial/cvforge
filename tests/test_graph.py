@@ -90,12 +90,12 @@ async def test_langgraph_catches_hallucination_and_recovers_on_attempt_2() -> No
     assert flaky_llm.received_feedback[0] == []
     feedback_on_retry = " ".join(flaky_llm.received_feedback[1])
     assert "Kubernetes" in feedback_on_retry
-    assert "exp-studio-cyfrowe" in feedback_on_retry
+    assert "qasttor" in feedback_on_retry
     assert "99" in feedback_on_retry
 
     # Verify final HTML contains zero hallucinated skills
     assert "Kubernetes" not in final_state["rendered_html"]
-    assert "Patryk Kowalski" in final_state["rendered_html"]
+    assert "Patryk Mikołajczak" in final_state["rendered_html"]
 
 
 class OversizedThenCompactLlm:
@@ -121,13 +121,13 @@ class OversizedThenCompactLlm:
         if attempt == 1:
             # Valid facts, but huge verbose highlights that blow past 1 A4 page budget
             long_bullet = (
-                "Budowa modularnych komponentów UI w React, TypeScript i Tailwind CSS "
-                "dla rozbudowanego panelu klienta SaaS oraz integracja widoków z backendem przez REST API. "
+                "Budowałem serwery MCP i integracje AI w aplikacji React z TypeScript "
+                "oraz rozwijałem endpointy REST API w Python i FastAPI z lokalną bazą SQLite. "
             ) * 18
             return TailoredCvDraft(
                 language="pl",
-                headline="Junior Full-Stack & AI Developer",
-                summary="Junior Full-Stack & AI Developer pracujący z React, TypeScript i Python.",
+                headline="Fullstack Developer (React, TypeScript, Python, AI)",
+                summary="Rozwijam aplikacje webowe w React, TypeScript i Python z integracjami AI i MCP.",
                 skills=[SkillGroup(name="Technologie", skills=list(profile.skills))],
                 experience=[
                     TailoredExperienceItem(
@@ -147,7 +147,7 @@ async def test_langgraph_retries_when_cv_exceeds_one_a4_page() -> None:
 
     initial = CvGraphState(
         profile=profile,
-        offer_text="Junior Frontend Developer — Wymagania: React, TypeScript, Tailwind CSS.",
+        offer_text="Fullstack Developer — Wymagania: React, TypeScript, Python, FastAPI, MCP.",
         offer_id=None,
         offer_title_hint="",
         offer_company_hint="",

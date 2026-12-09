@@ -213,9 +213,11 @@ async def health_check(
 
 
 @router.get("/api/profile/demo", response_model=CandidateProfile)
-async def get_demo_candidate_profile() -> CandidateProfile:
-    """Return clean demo candidate profile JSON."""
-    return get_demo_profile()
+async def get_demo_candidate_profile(
+    settings: Settings = Depends(get_settings),
+) -> CandidateProfile:
+    """Return canonical demo candidate profile JSON (or override from DEMO_PROFILE_PATH)."""
+    return get_demo_profile(settings)
 
 
 @router.post(

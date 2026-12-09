@@ -72,11 +72,13 @@ async def test_demo_profile_endpoint(client: AsyncClient) -> None:
     resp = await client.get("/api/profile/demo")
     assert resp.status_code == 200
     data = resp.json()
-    assert data["name"] == "Patryk Kowalski"
+    assert data["name"] == "Patryk Mikołajczak"
+    assert data["email"] == "patrykcodegh@example.com"
     assert "React" in data["skills"]
     assert "Python" in data["skills"]
-    assert len(data["experience"]) >= 1
-    assert len(data["projects"]) >= 1
+    assert "MCP" in data["skills"]
+    assert data["experience"][0]["company"] == "Qasttor"
+    assert data["projects"][0]["name"] == "JobNow"
 
 
 async def test_parse_real_uploaded_pdf_via_pypdf(client: AsyncClient) -> None:
@@ -202,7 +204,7 @@ async def test_sync_cv_generation_and_html_and_pdf_endpoints(client: AsyncClient
     assert gen["attempts"] >= 1
     assert gen["validation_errors"] == []
     assert "@page { size: A4; margin: 15mm; }" in gen["html"]
-    assert "Patryk Kowalski" in gen["html"]
+    assert "Patryk Mikołajczak" in gen["html"]
 
     run_id = gen["run_id"]
     html_resp = await client.get(f"/api/cv/{run_id}/html")

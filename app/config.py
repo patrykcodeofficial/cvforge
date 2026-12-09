@@ -79,6 +79,7 @@ class Settings(BaseSettings):
 
     embedding_dim: int = 64
     max_cv_attempts: int = 3
+    demo_profile_path: str | None = None
 
     # Scheduled offer sync (czyjesteldorado.pl)
     sync_token: str | None = None

@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import logging
+import re
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +22,13 @@ from app.schemas.profile import (
     ProjectEntry,
 )
 from app.services.embeddings import EmbeddingProvider, LocalHashEmbeddingProvider
+from app.services.skills import canonical_skill_name, skill_key, strip_diacritics
+
+if TYPE_CHECKING:
+    from app.config import Settings
+
+logger = logging.getLogger(__name__)
+_YEAR_MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
 
 SEED_OFFERS: list[dict[str, object]] = [
     {
@@ -298,93 +312,276 @@ SEED_OFFERS: list[dict[str, object]] = [
 ]
 
 
-def get_demo_profile() -> CandidateProfile:
-    """Return the canonical demo candidate profile used by 'Wypróbuj na przykładzie'."""
+def _dedupe_canonical_skills(skills: list[str]) -> list[str]:
+    """Deduplicate raw profile skills using canonical cvforge keys to prevent alias collisions."""
+    result: list[str] = []
+    seen: set[str] = set()
+    for raw in skills:
+        cleaned = str(raw).strip()
+        if not cleaned:
+            continue
+        key = skill_key(cleaned)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        result.append(canonical_skill_name(cleaned))
+    return result
+
+
+def _format_ym(value: str | None) -> str:
+    text = (value or "").strip()
+    m = _YEAR_MONTH_RE.match(text)
+    if m:
+        return f"{m.group(2)}.{m.group(1)}"
+    return text
+
+
+def _format_ym_range(start: str | None, end: str | None) -> str | None:
+    s = _format_ym(start)
+    e = _format_ym(end)
+    if s and e:
+        return f"{s} – {e}"
+    if s:
+        return f"{s} – obecnie"
+    return None
+
+
+def _default_file_name(name: str) -> str:
+    ascii_name = re.sub(r"[^A-Za-z0-9]+", "_", strip_diacritics(name)).strip("_")
+    return f"{ascii_name or 'Candidate'}_CV.pdf"
+
+
+def load_profile_from_json(path: str | Path) -> CandidateProfile:
+    """Load a CandidateProfile from either JobNow's nested profile.json or flat cvforge JSON."""
+    raw_text = Path(path).read_text(encoding="utf-8")
+    data: Any = json.loads(raw_text)
+    if not isinstance(data, dict):
+        raise ValueError("Profile JSON root must be an object.")
+
+    if isinstance(data.get("basics"), dict):
+        basics = data["basics"]
+        name = str(basics.get("name") or "").strip()
+        links = [
+            LinkEntry(
+                label=str(item.get("label") or "").strip(),
+                url=str(item.get("url") or "").strip(),
+            )
+            for item in (basics.get("links") or [])
+            if isinstance(item, dict) and str(item.get("url") or "").strip()
+        ]
+        experience: list[ExperienceEntry] = []
+        for idx, item in enumerate(data.get("experience") or []):
+            if not isinstance(item, dict):
+                continue
+            start = str(item.get("start") or "").strip()
+            end_raw = item.get("end")
+            end = str(end_raw).strip() if end_raw else None
+            experience.append(
+                ExperienceEntry(
+                    id=str(item.get("id") or f"exp-{idx + 1}").strip(),
+                    role=str(item.get("role") or "").strip(),
+                    company=str(item.get("company") or "").strip(),
+                    location=str(item["location"]).strip() if item.get("location") else None,
+                    start=start,
+                    end=end,
+                    dates_display=(
+                        str(item["dates_display"]).strip()
+                        if item.get("dates_display")
+                        else _format_ym_range(start, end)
+                    ),
+                    highlights=[str(h).strip() for h in (item.get("highlights") or []) if str(h).strip()],
+                    highlights_en=[str(h).strip() for h in (item.get("highlights_en") or []) if str(h).strip()],
+                )
+            )
+        projects: list[ProjectEntry] = []
+        for idx, item in enumerate(data.get("projects") or []):
+            if not isinstance(item, dict):
+                continue
+            projects.append(
+                ProjectEntry(
+                    id=str(item.get("id") or f"proj-{idx + 1}").strip(),
+                    name=str(item.get("name") or "").strip(),
+                    description=str(item.get("description") or "").strip().rstrip("."),
+                    description_en=(
+                        str(item["description_en"]).strip().rstrip(".")
+                        if item.get("description_en")
+                        else None
+                    ),
+                    url=str(item["url"]).strip() if item.get("url") else None,
+                    dates=str(item["dates"]).strip() if item.get("dates") else None,
+                    highlights=[str(h).strip() for h in (item.get("highlights") or []) if str(h).strip()],
+                    highlights_en=[str(h).strip() for h in (item.get("highlights_en") or []) if str(h).strip()],
+                )
+            )
+        education: list[EducationEntry] = []
+        for item in data.get("education") or []:
+            if not isinstance(item, dict):
+                continue
+            start = str(item.get("start") or "").strip()
+            end_raw = item.get("end")
+            end = str(end_raw).strip() if end_raw else None
+            education.append(
+                EducationEntry(
+                    institution=str(item.get("institution") or "").strip(),
+                    institution_en=str(item["institution_en"]).strip() if item.get("institution_en") else None,
+                    degree=str(item.get("degree") or "").strip(),
+                    degree_en=str(item["degree_en"]).strip() if item.get("degree_en") else None,
+                    field=str(item["field"]).strip() if item.get("field") else None,
+                    field_en=str(item["field_en"]).strip() if item.get("field_en") else None,
+                    start=start,
+                    end=end,
+                    dates_display=(
+                        str(item["dates_display"]).strip()
+                        if item.get("dates_display")
+                        else _format_ym_range(start, end)
+                    ),
+                )
+            )
+        lang_name_en = {"polski": "Polish", "angielski": "English"}
+        lang_level_en = {"ojczysty": "native"}
+        languages: list[LanguageEntry] = []
+        for item in data.get("languages") or []:
+            if not isinstance(item, dict):
+                continue
+            lname = str(item.get("name") or "").strip()
+            llevel = str(item.get("level") or "").strip()
+            if not lname or not llevel:
+                continue
+            languages.append(
+                LanguageEntry(
+                    name=lname,
+                    level=llevel,
+                    name_en=(
+                        str(item["name_en"]).strip()
+                        if item.get("name_en")
+                        else lang_name_en.get(lname.lower())
+                    ),
+                    level_en=(
+                        str(item["level_en"]).strip()
+                        if item.get("level_en")
+                        else lang_level_en.get(llevel.lower(), llevel)
+                    ),
+                )
+            )
+        location_val = str(basics["location"]).strip() if basics.get("location") else None
+        location_en_val = str(basics["location_en"]).strip() if basics.get("location_en") else None
+        return CandidateProfile(
+            file_name=str(data.get("file_name") or _default_file_name(name)),
+            name=name,
+            email=str(basics.get("email") or "").strip(),
+            phone=str(basics["phone"]).strip() if basics.get("phone") else None,
+            location=location_val,
+            location_en=location_en_val,
+            role=str(basics.get("headline") or data.get("role") or "").strip(),
+            summary=str(data.get("summary") or "").strip(),
+            links=links,
+            skills=_dedupe_canonical_skills([str(s) for s in (data.get("skills") or [])]),
+            experience=experience,
+            projects=projects,
+            education=education,
+            languages=languages,
+        )
+
+    flat = dict(data)
+    if isinstance(flat.get("skills"), list):
+        flat["skills"] = _dedupe_canonical_skills([str(s) for s in flat["skills"]])
+    return CandidateProfile.model_validate(flat)
+
+
+def _default_demo_profile() -> CandidateProfile:
+    """Built-in canonical profile synced from Patryk Mikołajczak's profile.json config."""
     return CandidateProfile(
-        file_name="Patryk_Kowalski_CV_2025.pdf",
-        name="Patryk Kowalski",
-        email="patryk.kowalski@email.com",
+        file_name="Patryk_Mikolajczak_CV.pdf",
+        name="Patryk Mikołajczak",
+        email="patrykcodegh@example.com",
         location="Warszawa",
         location_en="Warsaw, Poland",
-        role="Junior Full-Stack & AI Developer",
+        role="Fullstack Developer (React, TypeScript, Python, AI)",
         summary=(
-            "Jako Junior Full-Stack & AI Developer tworzę aplikacje webowe w React, TypeScript i Tailwind CSS "
-            "oraz rozwijam backend w Python, FastAPI, PostgreSQL i MCP."
+            "Samouk, fullstack developer (React, TypeScript, Python) skupiony na integracjach AI. "
+            "Komercyjnie budowałem serwery MCP i integracje AI w aplikacji React z backendem w Xano. "
+            "Przez ostatni rok rozwijałem własne projekty AI, m.in. serwer MCP, który wyszukuje "
+            "oferty pracy dopasowane do profilu kandydata i generuje pod nie CV."
         ),
         links=[
-            LinkEntry(label="GitHub", url="https://github.com/patryk-kowalski"),
-            LinkEntry(label="LinkedIn", url="https://linkedin.com/in/patryk-kowalski"),
+            LinkEntry(label="GitHub", url="https://github.com/patrykcodeofficial"),
         ],
         skills=[
-            "React",
             "TypeScript",
-            "Tailwind CSS",
+            "JavaScript",
+            "React",
+            "HTML/CSS",
             "Python",
             "FastAPI",
-            "PostgreSQL",
+            "SQLite",
+            "API",
             "REST API",
-            "MCP",
             "Git",
+            "GitHub Actions",
+            "AI",
+            "AI/LLM",
+            "AI Agents",
+            "Prompts",
+            "Claude Code",
+            "MCP",
+            "RAG",
+            "Embeddings",
+            "Xano",
         ],
         experience=[
             ExperienceEntry(
-                id="exp-studio-cyfrowe",
-                role="Frontend Developer Intern",
-                company="Studio Cyfrowe",
-                location="Warszawa",
+                id="qasttor",
+                role="Fullstack Developer (React + Xano)",
+                company="Qasttor",
+                location="zdalnie",
                 start="2025-06",
                 end="2025-09",
                 dates_display="06.2025 – 09.2025",
                 highlights=[
-                    "Budowałem modularne komponenty UI w React, TypeScript i Tailwind CSS dla panelu klienta SaaS.",
-                    "Zintegrowałem widoki z backendem przez REST API i zoptymalizowałem renderowanie list (-28% czasu ładowania).",
+                    "Budowałem serwery MCP łączące aplikację z modelami AI.",
+                    "Tworzyłem integracje AI w aplikacji webowej.",
+                    "Rozwijałem frontend w React z backendem na platformie no-code Xano.",
                 ],
                 highlights_en=[
-                    "Built modular SaaS dashboard UI components using React, TypeScript, and Tailwind CSS.",
-                    "Integrated client views with backend REST APIs and optimized list rendering (-28% load time).",
+                    "Built MCP servers connecting the application with AI models.",
+                    "Implemented AI integrations inside a production web application.",
+                    "Developed the React frontend integrated with a Xano no-code backend.",
                 ],
             )
         ],
         projects=[
             ProjectEntry(
-                id="proj-jobnow",
+                id="jobnow",
                 name="JobNow",
-                description="agregator ofert IT i dopasowanie CV",
-                description_en="IT job aggregator and CV matcher",
-                url="https://github.com/patryk-kowalski/jobnow",
+                description=(
+                    "Serwer MCP do wyszukiwania ofert IT w Polsce dopasowanych do profilu kandydata, "
+                    "z generatorem CV pod wybraną ofertę"
+                ),
+                description_en=(
+                    "MCP server matching Polish IT job offers to a candidate profile with a tailored CV generator"
+                ),
+                url="https://github.com/patrykcodeofficial/job-now",
                 dates="2025",
                 highlights=[
-                    "Zaprojektowałem backend w Python, FastAPI i PostgreSQL z serwerem MCP do strukturalnego dopasowywania profilu do ogłoszeń.",
-                    "Stworzyłem lekki interfejs przeglądu ofert w React i TypeScript oraz prowadziłem wersjonowanie kodu w Git.",
+                    "Lokalna baza ok. 15 tys. ofert synchronizowana automatycznie w tle (SQLite).",
+                    "Dopasowanie ofert do umiejętności z profilu i ranking najlepiej pasujących.",
+                    "Generator CV przez MCP: agent AI dobiera treść z profilu pod ofertę, serwer sprawdza zgodność z profilem i tworzy PDF na jedną stronę.",
+                    "Dwie wersje: TypeScript (Node.js) i Python (FastAPI); testy i CI w GitHub Actions.",
                 ],
                 highlights_en=[
-                    "Built a Python, FastAPI, and PostgreSQL backend with an MCP server for structured profile-to-offer matching.",
-                    "Maintained Git workflow and a lightweight React + TypeScript interface for reviewing job offers.",
-                ],
-            ),
-            ProjectEntry(
-                id="proj-pulseboard",
-                name="PulseBoard",
-                description="panel metryk produktowych SaaS",
-                description_en="SaaS product analytics dashboard",
-                url="https://github.com/patryk-kowalski/pulseboard",
-                dates="2025",
-                highlights=[
-                    "Zbudowałem responsywny panel raportowy w React, TypeScript i Tailwind CSS z filtrowaniem danych w czasie rzeczywistym.",
-                    "Wdrożyłem warstwę REST API w FastAPI nad PostgreSQL z indeksowaniem zapytań i czytelnym podziałem endpointów.",
-                ],
-                highlights_en=[
-                    "Built a responsive reporting dashboard in React, TypeScript, and Tailwind CSS with real-time data filtering.",
-                    "Implemented a FastAPI REST API layer over PostgreSQL with indexed queries and modular endpoint design.",
+                    "Built a local SQLite database of ~15k job offers synced automatically in the background.",
+                    "Implemented profile-to-offer skill matching and ranking for Polish IT job listings.",
+                    "Built an MCP CV generator where an AI agent selects profile content, validates grounding, and renders a single-page PDF.",
+                    "Maintained two implementations in TypeScript (Node.js) and Python (FastAPI) with tests and GitHub Actions CI.",
                 ],
             ),
         ],
         education=[
             EducationEntry(
-                institution="Politechnika Warszawska",
-                institution_en="Warsaw University of Technology",
-                degree="inżynier",
-                degree_en="B.Eng.",
+                institution="Akademia Vizja, Warszawa",
+                institution_en="Akademia Vizja, Warsaw",
+                degree="Studia I stopnia (nieukończone, 5 semestrów)",
+                degree_en="Bachelor's studies (incomplete, 5 semesters)",
                 field="Informatyka",
                 field_en="Computer Science",
                 start="2023-10",
@@ -397,6 +594,20 @@ def get_demo_profile() -> CandidateProfile:
             LanguageEntry(name="angielski", level="B2", name_en="English", level_en="B2"),
         ],
     )
+
+
+def get_demo_profile(settings: Settings | None = None) -> CandidateProfile:
+    """Return the canonical demo candidate profile (or load override from DEMO_PROFILE_PATH)."""
+    if settings is not None and settings.demo_profile_path:
+        try:
+            return load_profile_from_json(settings.demo_profile_path)
+        except (OSError, ValueError, ValidationError) as exc:
+            logger.warning(
+                "Failed to load DEMO_PROFILE_PATH=%s (%s); falling back to built-in default profile.",
+                settings.demo_profile_path,
+                exc,
+            )
+    return _default_demo_profile()
 
 
 SEED_SLUGS: frozenset[str] = frozenset(str(item["slug"]) for item in SEED_OFFERS)

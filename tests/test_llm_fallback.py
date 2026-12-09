@@ -44,9 +44,9 @@ def _sample_evidence() -> MatchedEvidence:
         matched_skills=["Python", "FastAPI", "MCP"],
         secondary_skills=["React", "TypeScript"],
         missing_skills=[],
-        ranked_experience_highlights={"exp-studio-cyfrowe": ["Budowałem komponenty UI w React."]},
-        ranked_project_ids=["proj-jobnow"],
-        ranked_project_highlights={"proj-jobnow": ["Zaprojektowałem backend w Python i FastAPI z serwerem MCP."]},
+        ranked_experience_highlights={"qasttor": ["Budowałem serwery MCP łączące aplikację z modelami AI."]},
+        ranked_project_ids=["jobnow"],
+        ranked_project_highlights={"jobnow": ["Dwie wersje: TypeScript (Node.js) i Python (FastAPI); testy i CI w GitHub Actions."]},
     )
 
 
@@ -56,11 +56,11 @@ def _valid_draft() -> TailoredCvDraft:
         headline="Python AI Engineer · Python, FastAPI, MCP",
         summary="Tworzę aplikacje backendowe w Python, FastAPI i MCP.",
         skills=[SkillGroup(name="Backend", skills=["Python", "FastAPI", "MCP"])],
-        experience=[TailoredExperienceItem(id="exp-studio-cyfrowe", highlights=["Budowałem komponenty UI w React."])],
+        experience=[TailoredExperienceItem(id="qasttor", highlights=["Budowałem serwery MCP łączące aplikację z modelami AI."])],
         projects=[
             TailoredProjectItem(
-                id="proj-jobnow",
-                highlights=["Zaprojektowałem backend w Python i FastAPI z serwerem MCP."],
+                id="jobnow",
+                highlights=["Dwie wersje: TypeScript (Node.js) i Python (FastAPI); testy i CI w GitHub Actions."],
             )
         ],
     )
