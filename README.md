@@ -1,6 +1,6 @@
 # cvforge
 
-A full-Python, zero-hallucination **ATS CV tailoring engine and hybrid job matcher** built with **FastAPI**, **LangGraph**, **SQLAlchemy 2.0 async**, **Alembic**, and **PostgreSQL + `pgvector`** (with zero-setup local SQLite support).
+A full-Python, **ATS CV tailoring engine and hybrid job matcher** built with **FastAPI**, **LangGraph**, **SQLAlchemy 2.0 async**, **Alembic**, and **PostgreSQL + `pgvector`** (with zero-setup local SQLite support).
 
 Upload an existing PDF resume or enter your skills manually, rank IT job offers via hybrid skill-alias + vector search, and stream a verified, strictly single-page monochrome ATS A4 CV in Polish or English.
 
