@@ -206,6 +206,7 @@ async def health_check(
         "offers_count": int(offers_count or 0),
         "llm_provider": settings.effective_llm_provider,
         "llm_models": settings.active_llm_models,
+        "llm_reasoning_effort": settings.llm_reasoning_effort,
         "embedding_provider": settings.effective_embedding_provider,
         "pdf_export_available": is_weasyprint_available(),
     }

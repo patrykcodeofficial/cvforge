@@ -475,7 +475,10 @@ class OpenAICompatibleLlmProvider:
         api_key: str,
         model: str,
         fallback_models: Sequence[str] = (),
-        timeout_seconds: float = 25.0,
+        timeout_seconds: float = 90.0,
+        reasoning_effort: str = "medium",
+        max_tokens: int = 8192,
+        use_max_completion_tokens: bool = False,
     ) -> None:
         self._provider_label = provider_label
         self._base_url = base_url.rstrip("/")
@@ -487,12 +490,34 @@ class OpenAICompatibleLlmProvider:
                 chain.append(clean)
         self._models: list[str] = chain or [model]
         self._timeout_seconds: float = max(3.0, float(timeout_seconds))
+        effort = (reasoning_effort or "medium").strip().lower()
+        self._reasoning_effort: str = effort if effort in ("low", "medium", "high", "none") else "medium"
+        self._max_tokens: int = max(512, int(max_tokens))
+        self._use_max_completion_tokens: bool = bool(use_max_completion_tokens)
         self._last_provider: str = f"{provider_label}:{self._models[0]}"
+        self._last_reasoning_chars: int = 0
+        self._last_usage: dict[str, Any] = {}
         self._cooldown_until: dict[str, float] = {}
 
     @property
     def models(self) -> list[str]:
         return list(self._models)
+
+    @property
+    def reasoning_effort(self) -> str:
+        return self._reasoning_effort
+
+    @property
+    def max_tokens(self) -> int:
+        return self._max_tokens
+
+    @property
+    def last_reasoning_chars(self) -> int:
+        return self._last_reasoning_chars
+
+    @property
+    def last_usage(self) -> dict[str, Any]:
+        return dict(self._last_usage)
 
     @property
     def provider_name(self) -> str:
@@ -505,10 +530,11 @@ class OpenAICompatibleLlmProvider:
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
-        base_payload: dict[str, Any] = {
+        token_field = "max_completion_tokens" if self._use_max_completion_tokens else "max_tokens"
+        payload: dict[str, Any] = {
             "model": model_name,
-            "temperature": 0.25,
-            "max_tokens": 2048,
+            "temperature": 0.3,
+            token_field: self._max_tokens,
             "messages": [
                 {
                     "role": "system",
@@ -519,14 +545,54 @@ class OpenAICompatibleLlmProvider:
                 },
                 {"role": "user", "content": prompt},
             ],
+            "response_format": {"type": "json_object"},
         }
+        if self._reasoning_effort != "none":
+            payload["reasoning_effort"] = self._reasoning_effort
 
-        async with httpx.AsyncClient(timeout=httpx.Timeout(self._timeout_seconds, connect=8.0)) as client:
-            payload = {**base_payload, "response_format": {"type": "json_object"}}
+        async with httpx.AsyncClient(timeout=httpx.Timeout(self._timeout_seconds, connect=10.0)) as client:
             resp = await client.post(url, headers=headers, json=payload)
-            if resp.status_code == 400 and "response_format" in resp.text.lower():
-                # Some open-weights endpoints reject response_format=json_object; retry cleanly once without it
-                resp = await client.post(url, headers=headers, json=base_payload)
+            for _ in range(3):
+                if resp.status_code == 413:
+                    # Groq enforces TPM as a per-request cap (prompt + max_completion_tokens <= TPM).
+                    # Retry once with a tighter output ceiling so large resumes still fit cleanly.
+                    cap_key = "max_completion_tokens" if "max_completion_tokens" in payload else "max_tokens"
+                    current_cap = int(payload.get(cap_key, 0))
+                    if current_cap > 2500:
+                        payload = {**payload, cap_key: 2500}
+                        resp = await client.post(url, headers=headers, json=payload)
+                        continue
+                    break
+                if resp.status_code != 400:
+                    break
+                err_lower = resp.text.lower()
+                mutated = False
+                if "response_format" in payload and "response_format" in err_lower:
+                    payload = {k: v for k, v in payload.items() if k != "response_format"}
+                    mutated = True
+                if "reasoning_effort" in payload and (
+                    "reasoning_effort" in err_lower
+                    or "reasoning" in err_lower
+                    or "extra_forbidden" in err_lower
+                    or "unknown field" in err_lower
+                ):
+                    payload = {k: v for k, v in payload.items() if k != "reasoning_effort"}
+                    mutated = True
+                if "max_tokens" in payload and "max_completion_tokens" in err_lower:
+                    payload = {
+                        ("max_completion_tokens" if k == "max_tokens" else k): v
+                        for k, v in payload.items()
+                    }
+                    mutated = True
+                if "max_completion_tokens" in payload and "max_tokens" in err_lower and "max_completion_tokens" in err_lower:
+                    payload = {
+                        ("max_tokens" if k == "max_completion_tokens" else k): v
+                        for k, v in payload.items()
+                    }
+                    mutated = True
+                if not mutated:
+                    break
+                resp = await client.post(url, headers=headers, json=payload)
 
             if resp.status_code == 429:
                 retry_hdr = resp.headers.get("retry-after")
@@ -537,16 +603,28 @@ class OpenAICompatibleLlmProvider:
                     provider=self._provider_label,
                 )
 
-            resp.raise_for_status()
+            if resp.status_code >= 400:
+                snippet = resp.text.strip().replace("\n", " ")[:220]
+                raise RuntimeError(f"HTTP {resp.status_code}: {snippet}")
             data = resp.json()
 
         choices = data.get("choices") if isinstance(data, dict) else None
-        if not choices or not isinstance(choices, list):
+        if not choices or not isinstance(choices, list) or not isinstance(choices[0], dict):
             return None
-        message = choices[0].get("message") if isinstance(choices[0], dict) else None
-        content = message.get("content") if isinstance(message, dict) else None
+        choice = choices[0]
+        finish_reason = choice.get("finish_reason")
+        message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
+        content = message.get("content")
+        reasoning_text = message.get("reasoning_content") or message.get("reasoning") or ""
+        self._last_reasoning_chars = len(reasoning_text) if isinstance(reasoning_text, str) else 0
+        self._last_usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+
         if not isinstance(content, str) or not content.strip():
-            return None
+            raise RuntimeError(
+                f"{model_name} empty content "
+                f"(finish_reason={finish_reason}, reasoning_chars={self._last_reasoning_chars}, "
+                f"max_tokens={self._max_tokens})"
+            )
 
         json_text = _extract_json_object(content)
         return TailoredCvDraft.model_validate_json(json_text)
@@ -744,6 +822,8 @@ def get_llm_provider(settings: Settings | None = None) -> LlmProvider:
             model=chain[0],
             fallback_models=chain[1:],
             timeout_seconds=cfg.llm_timeout_seconds,
+            reasoning_effort=cfg.llm_reasoning_effort,
+            max_tokens=cfg.llm_max_tokens,
         )
 
     if eff == "cerebras" and cfg.cerebras_api_key:
@@ -755,6 +835,9 @@ def get_llm_provider(settings: Settings | None = None) -> LlmProvider:
             model=chain[0],
             fallback_models=chain[1:],
             timeout_seconds=cfg.llm_timeout_seconds,
+            reasoning_effort=cfg.llm_reasoning_effort,
+            max_tokens=cfg.llm_max_tokens,
+            use_max_completion_tokens=True,
         )
 
     if eff == "groq" and cfg.groq_api_key:
@@ -765,7 +848,10 @@ def get_llm_provider(settings: Settings | None = None) -> LlmProvider:
             api_key=cfg.groq_api_key,
             model=chain[0],
             fallback_models=chain[1:],
-            timeout_seconds=cfg.llm_timeout_seconds,
+            timeout_seconds=cfg.groq_timeout_seconds,
+            reasoning_effort=cfg.llm_reasoning_effort,
+            max_tokens=cfg.groq_max_tokens,
+            use_max_completion_tokens=True,
         )
 
     if eff == "openai_compat" and cfg.llm_api_key and cfg.llm_base_url and cfg.llm_model:
@@ -777,6 +863,8 @@ def get_llm_provider(settings: Settings | None = None) -> LlmProvider:
             model=chain[0],
             fallback_models=chain[1:],
             timeout_seconds=cfg.llm_timeout_seconds,
+            reasoning_effort=cfg.llm_reasoning_effort,
+            max_tokens=cfg.llm_max_tokens,
         )
 
     if eff == "gemini" and cfg.gemini_api_key:

@@ -71,10 +71,12 @@ def test_default_provider_chains() -> None:
     nv_provider = get_llm_provider(cfg_nv)
     assert isinstance(nv_provider, OpenAICompatibleLlmProvider)
     assert nv_provider.models == [
-        "mistralai/mistral-large-4-1t-a52b",
-        "nvidia/nemotron-3.5-super-v1-120b-a12b",
-        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "minimaxai/minimax-m3.1-flash",
+        "nvidia/nemotron-3-ultra-550b-a55b",
     ]
+    assert nv_provider.reasoning_effort == "medium"
+    assert nv_provider.max_tokens == 8192
     assert cfg_nv.active_llm_models == nv_provider.models
 
     cfg_cb = Settings(llm_provider="cerebras", cerebras_api_key="cb-test")
@@ -85,7 +87,13 @@ def test_default_provider_chains() -> None:
     cfg_gq = Settings(llm_provider="groq", groq_api_key="gsk-test")
     gq_provider = get_llm_provider(cfg_gq)
     assert isinstance(gq_provider, OpenAICompatibleLlmProvider)
-    assert gq_provider.models[0] == "openai/gpt-oss-120b"
+    assert gq_provider.models == [
+        "openai/gpt-oss-120b",
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-20b",
+    ]
+    assert gq_provider.max_tokens == 4096
+    assert gq_provider.reasoning_effort == "medium"
 
 
 def test_extract_json_object_strips_think_and_fences() -> None:
@@ -240,3 +248,187 @@ async def test_api_surfaces_429_and_sse_rate_limit_error(
     assert "event: error" in sse_res.text
     assert '"code": "rate_limit"' in sse_res.text
     assert "event: complete" not in sse_res.text
+
+
+@pytest.mark.asyncio
+async def test_openai_compat_sends_high_reasoning_and_retries_400(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent_payloads: list[dict] = []
+    valid_json = _valid_draft().model_dump_json()
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self) -> _FakeClient:
+            return self
+
+        async def __aexit__(self, *args) -> None:
+            return None
+
+        async def post(self, url: str, *, headers: dict, json: dict) -> httpx.Response:
+            sent_payloads.append(dict(json))
+            req = httpx.Request("POST", url)
+            if len(sent_payloads) == 1:
+                return httpx.Response(
+                    400,
+                    request=req,
+                    text='{"error": {"message": "Unsupported parameter: reasoning_effort"}}',
+                )
+            return httpx.Response(
+                200,
+                request=req,
+                json={
+                    "choices": [
+                        {
+                            "finish_reason": "stop",
+                            "message": {
+                                "reasoning_content": "Thinking step by step...",
+                                "content": valid_json,
+                            },
+                        }
+                    ],
+                    "usage": {"completion_tokens": 312},
+                },
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
+
+    provider = OpenAICompatibleLlmProvider(
+        provider_label="nvidia",
+        base_url="https://integrate.api.nvidia.com/v1",
+        api_key="nvapi-test",
+        model="nvidia/nemotron-3.5-super-vl-120b-a12b",
+        reasoning_effort="high",
+        max_tokens=8192,
+    )
+    draft = await provider.draft_cv(
+        profile=get_demo_profile(),
+        offer=_sample_offer(),
+        evidence=_sample_evidence(),
+        feedback=[],
+        attempt=1,
+    )
+    assert draft.language == "pl"
+    assert len(sent_payloads) == 2
+    assert sent_payloads[0]["reasoning_effort"] == "high"
+    assert sent_payloads[0]["max_tokens"] == 8192
+    assert "reasoning_effort" not in sent_payloads[1]
+    assert provider.last_reasoning_chars == len("Thinking step by step...")
+    assert provider.last_usage.get("completion_tokens") == 312
+
+
+@pytest.mark.asyncio
+async def test_openai_compat_reports_reasoning_truncation_when_content_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _EmptyContentClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self) -> _EmptyContentClient:
+            return self
+
+        async def __aexit__(self, *args) -> None:
+            return None
+
+        async def post(self, url: str, *, headers: dict, json: dict) -> httpx.Response:
+            return httpx.Response(
+                200,
+                request=httpx.Request("POST", url),
+                json={
+                    "choices": [
+                        {
+                            "finish_reason": "length",
+                            "message": {
+                                "reasoning_content": "x" * 1500,
+                                "content": None,
+                            },
+                        }
+                    ],
+                },
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", _EmptyContentClient)
+
+    provider = OpenAICompatibleLlmProvider(
+        provider_label="nvidia",
+        base_url="https://integrate.api.nvidia.com/v1",
+        api_key="nvapi-test",
+        model="nvidia/nemotron-3.5-lightning-30b-a3b",
+        reasoning_effort="high",
+        max_tokens=8192,
+    )
+    with pytest.raises(LlmUnavailableError, match="finish_reason=length"):
+        await provider.draft_cv(
+            profile=get_demo_profile(),
+            offer=_sample_offer(),
+            evidence=_sample_evidence(),
+            feedback=[],
+            attempt=1,
+        )
+
+
+@pytest.mark.asyncio
+async def test_groq_uses_max_completion_tokens_and_retries_413(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent_payloads: list[dict] = []
+    valid_json = _valid_draft().model_dump_json()
+
+    class _GroqClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self) -> _GroqClient:
+            return self
+
+        async def __aexit__(self, *args) -> None:
+            return None
+
+        async def post(self, url: str, *, headers: dict, json: dict) -> httpx.Response:
+            sent_payloads.append(dict(json))
+            req = httpx.Request("POST", url)
+            if len(sent_payloads) == 1:
+                return httpx.Response(
+                    413,
+                    request=req,
+                    text='{"error": {"message": "Request too large for model openai/gpt-oss-120b on TPM: Limit 8000"}}',
+                )
+            return httpx.Response(
+                200,
+                request=req,
+                json={
+                    "choices": [
+                        {
+                            "finish_reason": "stop",
+                            "message": {
+                                "reasoning": "Checking skills and rewriting in 1st person...",
+                                "content": valid_json,
+                            },
+                        }
+                    ],
+                    "usage": {"completion_tokens": 520},
+                },
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", _GroqClient)
+
+    cfg = Settings(llm_provider="groq", groq_api_key="gsk-test")
+    provider = get_llm_provider(cfg)
+    assert isinstance(provider, OpenAICompatibleLlmProvider)
+    draft = await provider.draft_cv(
+        profile=get_demo_profile(),
+        offer=_sample_offer(),
+        evidence=_sample_evidence(),
+        feedback=[],
+        attempt=1,
+    )
+    assert draft.language == "pl"
+    assert len(sent_payloads) == 2
+    assert sent_payloads[0]["max_completion_tokens"] == 4096
+    assert "max_tokens" not in sent_payloads[0]
+    assert sent_payloads[0]["reasoning_effort"] == "medium"
+    assert sent_payloads[1]["max_completion_tokens"] == 2500
+    assert provider.last_reasoning_chars > 0

@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LlmProviderKind = Literal["local", "mock", "gemini", "nvidia", "cerebras", "groq", "openai_compat"]
+LlmReasoningEffort = Literal["low", "medium", "high", "none"]
 
 
 def _parse_model_chain(primary: str, fallbacks: str) -> list[str]:
@@ -50,8 +51,8 @@ class Settings(BaseSettings):
     # NVIDIA NIM (https://integrate.api.nvidia.com/v1)
     nvidia_api_key: str | None = None
     nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
-    nvidia_model: str = "mistralai/mistral-large-4-1t-a52b"
-    nvidia_fallback_models: str = "nvidia/nemotron-3.5-super-v1-120b-a12b,nvidia/nemotron-3.5-lightning-30b-a3b"
+    nvidia_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    nvidia_fallback_models: str = "minimaxai/minimax-m3.1-flash,nvidia/nemotron-3-ultra-550b-a55b"
 
     # Cerebras (https://api.cerebras.ai/v1)
     cerebras_api_key: str | None = None
@@ -63,14 +64,18 @@ class Settings(BaseSettings):
     groq_api_key: str | None = None
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_model: str = "openai/gpt-oss-120b"
-    groq_fallback_models: str = "llama-3.3-70b-versatile,qwen/qwen3-32b"
+    groq_fallback_models: str = "qwen/qwen3.8-27b,openai/gpt-oss-20b"
+    groq_max_tokens: int = 4096
+    groq_timeout_seconds: float = 30.0
 
-    # Generic OpenAI-compatible override
+    # Generic OpenAI-compatible override & reasoning controls
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str | None = None
     llm_fallback_models: str = ""
-    llm_timeout_seconds: float = 25.0
+    llm_reasoning_effort: LlmReasoningEffort = "medium"
+    llm_max_tokens: int = 8192
+    llm_timeout_seconds: float = 90.0
 
     embedding_dim: int = 64
     max_cv_attempts: int = 3
