@@ -567,6 +567,10 @@ class OpenAICompatibleLlmProvider:
                     # Step down output cap cleanly so large resumes still fit under 8k TPM.
                     cap_key = "max_completion_tokens" if "max_completion_tokens" in payload else "max_tokens"
                     current_cap = int(payload.get(cap_key, 0))
+                    if current_cap > 4500:
+                        payload = {**payload, cap_key: 4500}
+                        resp = await client.post(url, headers=headers, json=payload)
+                        continue
                     if current_cap > 3200:
                         payload = {**payload, cap_key: 3200}
                         resp = await client.post(url, headers=headers, json=payload)
@@ -587,7 +591,9 @@ class OpenAICompatibleLlmProvider:
                     elif self._reasoning_effort != "none":
                         payload = {**payload, "reasoning_format": "parsed"}
                         mutated = True
-                if "response_format" in payload and "response_format" in err_lower and not mutated:
+                if "response_format" in payload and (
+                    "response_format" in err_lower or "json_validate_failed" in err_lower
+                ) and not mutated:
                     payload = {k: v for k, v in payload.items() if k != "response_format"}
                     mutated = True
                 if "reasoning_effort" in payload and (

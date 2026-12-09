@@ -65,7 +65,7 @@ class Settings(BaseSettings):
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_model: str = "openai/gpt-oss-120b"
     groq_fallback_models: str = "qwen/qwen3.8-27b,openai/gpt-oss-20b"
-    groq_max_tokens: int = 5000
+    groq_max_tokens: int = 6400
     groq_timeout_seconds: float = 35.0
 
     # Generic OpenAI-compatible override & reasoning controls

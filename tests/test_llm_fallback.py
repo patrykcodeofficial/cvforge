@@ -92,7 +92,7 @@ def test_default_provider_chains() -> None:
         "qwen/qwen3.8-27b",
         "openai/gpt-oss-20b",
     ]
-    assert gq_provider.max_tokens == 5000
+    assert gq_provider.max_tokens == 6400
     assert gq_provider.reasoning_effort == "high"
 
 
@@ -427,11 +427,11 @@ async def test_groq_uses_max_completion_tokens_and_retries_413(
     )
     assert draft.language == "pl"
     assert len(sent_payloads) == 2
-    assert sent_payloads[0]["max_completion_tokens"] == 5000
+    assert sent_payloads[0]["max_completion_tokens"] == 6400
     assert "max_tokens" not in sent_payloads[0]
     assert sent_payloads[0]["reasoning_effort"] == "high"
     assert sent_payloads[0]["reasoning_format"] == "parsed"
-    assert sent_payloads[1]["max_completion_tokens"] == 3200
+    assert sent_payloads[1]["max_completion_tokens"] == 4500
     assert provider.last_effective_reasoning_effort == "high"
     assert provider.last_reasoning_chars > 0
 
