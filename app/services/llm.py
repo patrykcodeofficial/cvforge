@@ -476,7 +476,7 @@ class OpenAICompatibleLlmProvider:
         model: str,
         fallback_models: Sequence[str] = (),
         timeout_seconds: float = 90.0,
-        reasoning_effort: str = "medium",
+        reasoning_effort: str = "high",
         max_tokens: int = 8192,
         use_max_completion_tokens: bool = False,
     ) -> None:
@@ -490,8 +490,8 @@ class OpenAICompatibleLlmProvider:
                 chain.append(clean)
         self._models: list[str] = chain or [model]
         self._timeout_seconds: float = max(3.0, float(timeout_seconds))
-        effort = (reasoning_effort or "medium").strip().lower()
-        self._reasoning_effort: str = effort if effort in ("low", "medium", "high", "none") else "medium"
+        effort = (reasoning_effort or "high").strip().lower()
+        self._reasoning_effort: str = effort if effort in ("low", "medium", "high", "none") else "high"
         self._max_tokens: int = max(512, int(max_tokens))
         self._use_max_completion_tokens: bool = bool(use_max_completion_tokens)
         self._last_provider: str = f"{provider_label}:{self._models[0]}"
@@ -555,11 +555,15 @@ class OpenAICompatibleLlmProvider:
             for _ in range(3):
                 if resp.status_code == 413:
                     # Groq enforces TPM as a per-request cap (prompt + max_completion_tokens <= TPM).
-                    # Retry once with a tighter output ceiling so large resumes still fit cleanly.
+                    # Step down output cap cleanly so large resumes still fit under 8k TPM.
                     cap_key = "max_completion_tokens" if "max_completion_tokens" in payload else "max_tokens"
                     current_cap = int(payload.get(cap_key, 0))
-                    if current_cap > 2500:
-                        payload = {**payload, cap_key: 2500}
+                    if current_cap > 3200:
+                        payload = {**payload, cap_key: 3200}
+                        resp = await client.post(url, headers=headers, json=payload)
+                        continue
+                    if current_cap > 2200:
+                        payload = {**payload, cap_key: 2200}
                         resp = await client.post(url, headers=headers, json=payload)
                         continue
                     break

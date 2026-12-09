@@ -199,8 +199,8 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--effort",
         choices=("high", "medium", "low", "none"),
-        default="medium",
-        help="reasoning_effort sent to OpenAI-compatible reasoning models (default: medium)",
+        default="high",
+        help="reasoning_effort sent to OpenAI-compatible reasoning models (default: high)",
     )
     parser.add_argument(
         "--max-tokens",

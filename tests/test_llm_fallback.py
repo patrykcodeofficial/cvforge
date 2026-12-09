@@ -75,7 +75,7 @@ def test_default_provider_chains() -> None:
         "minimaxai/minimax-m3.1-flash",
         "nvidia/nemotron-3-ultra-550b-a55b",
     ]
-    assert nv_provider.reasoning_effort == "medium"
+    assert nv_provider.reasoning_effort == "high"
     assert nv_provider.max_tokens == 8192
     assert cfg_nv.active_llm_models == nv_provider.models
 
@@ -92,8 +92,8 @@ def test_default_provider_chains() -> None:
         "qwen/qwen3.8-27b",
         "openai/gpt-oss-20b",
     ]
-    assert gq_provider.max_tokens == 4096
-    assert gq_provider.reasoning_effort == "medium"
+    assert gq_provider.max_tokens == 5000
+    assert gq_provider.reasoning_effort == "high"
 
 
 def test_extract_json_object_strips_think_and_fences() -> None:
@@ -427,8 +427,8 @@ async def test_groq_uses_max_completion_tokens_and_retries_413(
     )
     assert draft.language == "pl"
     assert len(sent_payloads) == 2
-    assert sent_payloads[0]["max_completion_tokens"] == 4096
+    assert sent_payloads[0]["max_completion_tokens"] == 5000
     assert "max_tokens" not in sent_payloads[0]
-    assert sent_payloads[0]["reasoning_effort"] == "medium"
-    assert sent_payloads[1]["max_completion_tokens"] == 2500
+    assert sent_payloads[0]["reasoning_effort"] == "high"
+    assert sent_payloads[1]["max_completion_tokens"] == 3200
     assert provider.last_reasoning_chars > 0

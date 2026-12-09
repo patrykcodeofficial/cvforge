@@ -65,15 +65,15 @@ class Settings(BaseSettings):
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_model: str = "openai/gpt-oss-120b"
     groq_fallback_models: str = "qwen/qwen3.8-27b,openai/gpt-oss-20b"
-    groq_max_tokens: int = 4096
-    groq_timeout_seconds: float = 30.0
+    groq_max_tokens: int = 5000
+    groq_timeout_seconds: float = 35.0
 
     # Generic OpenAI-compatible override & reasoning controls
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str | None = None
     llm_fallback_models: str = ""
-    llm_reasoning_effort: LlmReasoningEffort = "medium"
+    llm_reasoning_effort: LlmReasoningEffort = "high"
     llm_max_tokens: int = 8192
     llm_timeout_seconds: float = 90.0
 
