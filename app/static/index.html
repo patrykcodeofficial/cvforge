@@ -638,22 +638,6 @@
       100% { transform: translateY(460%); opacity: 0; }
     }
 
-    .cvf-gen-orbit {
-      position: relative;
-      display: inline-block;
-      width: 14px;
-      height: 14px;
-      border-radius: 999px;
-      border: 1.5px solid rgba(212, 108, 59, 0.22);
-      border-top-color: #D46C3B;
-      animation: cvfSpin 0.9s linear infinite;
-      flex-shrink: 0;
-    }
-
-    @keyframes cvfSpin {
-      to { transform: rotate(360deg); }
-    }
-
     .cvf-skel-bar {
       display: block;
       border-radius: 4px;
@@ -718,9 +702,6 @@
       .cvf-sheet-sheen,
       .cvf-type-caret {
         display: none;
-      }
-      .cvf-gen-orbit {
-        animation: none;
       }
     }
 
@@ -1484,16 +1465,13 @@
                 <div class="cvf-sheet-sheen" aria-hidden="true"></div>
 
                 <div class="relative z-[2] flex flex-wrap items-center justify-between gap-2 pb-4 mb-6 border-b border-[#EFE8E2]">
-                  <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="cvf-gen-orbit" aria-hidden="true"></span>
-                    <div class="min-w-0">
-                      <div class="flex items-center gap-2">
-                        <span id="cvGenStageLabel" class="text-[13px] font-semibold cvf-ink">Analiza oferty</span>
-                        <span id="cvGenStepCounter" class="cvf-mono text-[11px] cvf-muted">1 / 4</span>
-                        <span id="cvGenElapsed" class="cvf-mono text-[11px] text-[#B85628]">0:00</span>
-                      </div>
-                      <p id="cvGenSubcaption" class="text-[11.5px] cvf-muted mt-0.5 truncate">Odczytywanie wymagań i kluczowych technologii…</p>
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-2">
+                      <span id="cvGenStageLabel" class="text-[13px] font-semibold cvf-ink">Analiza oferty</span>
+                      <span id="cvGenStepCounter" class="cvf-mono text-[11px] cvf-muted">1 / 4</span>
+                      <span id="cvGenElapsed" class="cvf-mono text-[11px] text-[#B85628]">0:00</span>
                     </div>
+                    <p id="cvGenSubcaption" class="text-[11.5px] cvf-muted mt-0.5 truncate">Odczytywanie wymagań i kluczowych technologii…</p>
                   </div>
                   <div id="cvGenStepBar" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]"></div>
                 </div>
