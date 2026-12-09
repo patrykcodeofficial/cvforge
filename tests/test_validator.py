@@ -21,8 +21,8 @@ def _valid_draft() -> TailoredCvDraft:
             "i Python oraz projektowym w FastAPI i PostgreSQL."
         ),
         skills=[
-            SkillGroup(name="Dopasowane do oferty", skills=["React", "TypeScript", "Python", "FastAPI"]),
-            SkillGroup(name="Pozostałe", skills=["Tailwind CSS", "PostgreSQL", "REST API", "MCP", "Git"]),
+            SkillGroup(name="Backend i Frontend", skills=["React", "TypeScript", "Python", "FastAPI"]),
+            SkillGroup(name="Bazy danych i narzędzia", skills=["Tailwind CSS", "PostgreSQL", "REST API", "MCP", "Git"]),
         ],
         experience=[
             TailoredExperienceItem(
@@ -166,3 +166,28 @@ def test_rejects_generic_ai_buzzwords() -> None:
     errors = validate_tailored_cv(profile, draft)
     assert any("passionate" in err for err in errors)
     assert any("results-driven" in err for err in errors)
+
+
+def test_rejects_meta_tailoring_skill_group_labels() -> None:
+    profile = get_demo_profile()
+    draft_pl = _valid_draft().model_copy(
+        update={
+            "skills": [
+                SkillGroup(name="Dopasowane do oferty", skills=["Python", "FastAPI"]),
+                SkillGroup(name="Pozostałe", skills=["React"]),
+            ]
+        }
+    )
+    errors_pl = validate_tailored_cv(profile, draft_pl)
+    assert any("Dopasowane do oferty" in err for err in errors_pl)
+
+    draft_en = _valid_draft().model_copy(
+        update={
+            "language": "en",
+            "skills": [
+                SkillGroup(name="Core / Matched", skills=["Python", "FastAPI"]),
+            ],
+        }
+    )
+    errors_en = validate_tailored_cv(profile, draft_en)
+    assert any("Core / Matched" in err for err in errors_en)

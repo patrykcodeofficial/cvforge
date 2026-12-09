@@ -179,6 +179,9 @@ async def _bench_one(label: str, provider: LlmProvider) -> BenchSummary:
             print(f"  [!] {v}")
     print(f"\nHEADLINE:\n  {draft.headline}")
     print(f"\nSUMMARY:\n  {draft.summary}")
+    print("\nSKILLS:")
+    for sg in draft.skills:
+        print(f"  {sg.name}: {', '.join(sg.skills)}")
     for exp in draft.experience:
         print(f"\nEXPERIENCE ({exp.id}):")
         for b in exp.highlights:

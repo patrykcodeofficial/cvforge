@@ -284,8 +284,12 @@ def build_cv_prompt(
         f'Target CV language: {offer.language} — set output `language` to "{offer.language}" and write ALL prose in this language.\n\n'
         f"{style_block}\n"
         "STRICT VERIFICATION RULES (checked programmatically — violating ANY rule rejects the draft):\n"
-        "1. SKILLS: Use ONLY skills verbatim from `candidate_profile.skills`. Put matched skills in the first group. List each skill at most ONCE across all groups. "
-        "Skill group `name` MUST be a plain category label (e.g. 'Dopasowane do oferty', 'Pozostałe', 'Core', 'Additional') and MUST NOT contain any technology name absent from `candidate_profile.skills`.\n"
+        "1. SKILLS: Use ONLY skills verbatim from `candidate_profile.skills`. Group them into 2-3 natural technical CV categories "
+        "(e.g. Polish: 'Backend', 'Frontend', 'Bazy danych i narzędzia' or 'Technologie główne', 'Narzędzia'; "
+        "English: 'Backend', 'Frontend', 'Databases & Tools' or 'Core Technologies', 'Tools'), placing the most relevant category and skills FIRST. "
+        "List each skill at most ONCE across all groups. "
+        "NEVER use meta/tailoring labels like 'Dopasowane do oferty', 'Dopasowane', 'Pasujące', 'Matched', 'Core / Matched', or 'Tailored' — this is a real CV sent to recruiters. "
+        "Skill group `name` MUST NOT contain any technology name absent from `candidate_profile.skills`.\n"
         "2. EXPERIENCE: Include EVERY experience `id` from `candidate_profile.experience`, with between 1 and `max_highlights` non-empty highlights (0 only if max_highlights == 0). "
         "Set `location` to null if `has_location` is false.\n"
         "3. PROJECTS: Only reference `id`s from `candidate_profile.projects`, each at most once, with between 1 and `max_highlights` non-empty highlights (0 only if max_highlights == 0).\n"
@@ -367,14 +371,14 @@ class LocalTemplateLlmProvider:
         if evidence.matched_skills:
             skill_groups.append(
                 SkillGroup(
-                    name="Core / Matched" if is_en else "Dopasowane do oferty",
+                    name="Core Technologies" if is_en else "Technologie główne",
                     skills=list(evidence.matched_skills),
                 )
             )
             if evidence.secondary_skills:
                 skill_groups.append(
                     SkillGroup(
-                        name="Additional" if is_en else "Pozostałe",
+                        name="Additional" if is_en else "Dodatkowe",
                         skills=list(evidence.secondary_skills),
                     )
                 )

@@ -49,7 +49,7 @@ def _valid_draft() -> TailoredCvDraft:
         language="pl",
         headline="Python AI Engineer · Python, FastAPI, MCP",
         summary="Tworzę aplikacje backendowe w Python, FastAPI i MCP.",
-        skills=[SkillGroup(name="Dopasowane do oferty", skills=["Python", "FastAPI", "MCP"])],
+        skills=[SkillGroup(name="Backend", skills=["Python", "FastAPI", "MCP"])],
         experience=[TailoredExperienceItem(id="exp-studio-cyfrowe", highlights=["Budowałem komponenty UI w React."])],
         projects=[
             TailoredProjectItem(

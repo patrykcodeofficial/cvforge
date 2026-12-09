@@ -42,6 +42,19 @@ GENERIC_PHRASES: tuple[str, ...] = (
     "odporna na stres",
 )
 
+META_SKILL_GROUP_PHRASES: tuple[str, ...] = (
+    "dopasowane",
+    "pasujące",
+    "pasujace",
+    "do oferty",
+    "dla oferty",
+    "pod ofertę",
+    "pod oferte",
+    "matched",
+    "tailored",
+    "for this role",
+)
+
 _NUMBER_RE = re.compile(r"[0-9]+")
 
 
@@ -187,6 +200,14 @@ def validate_tailored_cv(
         problems.append("skills: draft has no skill groups, but the profile defines skills")
 
     for group in draft.skills:
+        group_name_lower = group.name.lower()
+        for meta_phrase in META_SKILL_GROUP_PHRASES:
+            if meta_phrase in group_name_lower:
+                problems.append(
+                    f'skill group "{group.name}": never mention offer matching on a CV; '
+                    'use a natural technical category like "Backend", "Frontend", "Technologie główne", or "Core Technologies"'
+                )
+                break
         for skill in group.skills:
             key = skill_key(skill)
             if key not in known_skills:
