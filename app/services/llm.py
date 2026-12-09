@@ -205,22 +205,20 @@ def build_cv_prompt(
     prompt_profile = {
         "name": profile.name,
         "role": profile.role,
-        "summary": profile.summary[:1200],
+        "summary": profile.summary[:550],
         "skills": list(profile.skills),
         "experience": [
             {
                 "id": e.id,
                 "role": e.role,
                 "company": e.company,
-                "has_location": bool(e.location),
                 "location": e.location,
-                "dates": e.dates_display or f"{e.start} - {e.end or 'present'}",
                 "max_highlights": max(len(e.highlights), len(e.highlights_en)),
                 "highlights": (
                     list(e.highlights_en) if (offer.language == "en" and e.highlights_en) else list(e.highlights)
                 )[:6],
             }
-            for e in profile.experience[:12]
+            for e in profile.experience[:10]
         ],
         "projects": [
             {
@@ -228,35 +226,32 @@ def build_cv_prompt(
                 "name": p.name,
                 "description": (
                     p.description_en if (offer.language == "en" and p.description_en) else p.description
-                )[:240],
+                )[:200],
                 "max_highlights": max(len(p.highlights), len(p.highlights_en)),
                 "highlights": (
                     list(p.highlights_en) if (offer.language == "en" and p.highlights_en) else list(p.highlights)
                 )[:4],
             }
-            for p in profile.projects[:8]
+            for p in profile.projects[:6]
         ],
-        "education_count": len(profile.education),
         "education": [
             {
                 "institution": ed.institution_en if (offer.language == "en" and ed.institution_en) else ed.institution,
                 "degree": ed.degree_en if (offer.language == "en" and ed.degree_en) else ed.degree,
-                "has_field": bool(ed.field),
                 "field": (ed.field_en or ed.field) if (offer.language == "en" and ed.field) else ed.field,
             }
-            for ed in profile.education[:6]
+            for ed in profile.education[:4]
         ],
-        "languages_count": len(profile.languages),
         "languages": [
             {
                 "name": lg.name_en if (offer.language == "en" and lg.name_en) else lg.name,
                 "level": lg.level_en if (offer.language == "en" and lg.level_en) else lg.level,
             }
-            for lg in profile.languages[:6]
+            for lg in profile.languages[:5]
         ],
     }
 
-    profile_json = json.dumps(prompt_profile, ensure_ascii=False)
+    profile_json = json.dumps(prompt_profile, ensure_ascii=False, separators=(",", ":"))
     offer_json = json.dumps(
         {
             "title": offer.title,
@@ -264,70 +259,58 @@ def build_cv_prompt(
             "target_language": offer.language,
             "matched_skills": evidence.matched_skills,
             "secondary_skills": evidence.secondary_skills,
-            "forbidden_missing_skills": evidence.missing_skills[:24],
-            "raw_text": offer.raw_text[:2000],
+            "forbidden_missing_skills": evidence.missing_skills[:12],
+            "raw_text": offer.raw_text[:900],
         },
         ensure_ascii=False,
+        separators=(",", ":"),
     )
 
     if offer.language == "pl":
         style_block = (
-            "EDITORIAL STYLE (POLISH — HIGHEST PRIORITY FOR QUALITY):\n"
-            "- Write `summary` and EVERY bullet in `experience` and `projects` in natural, confident Polish **1st-person active voice** "
-            "(e.g., 'Tworzę aplikacje webowe w React i TypeScript...', 'Zaprojektowałem API w Python i FastAPI...', 'Zintegrowałem widoki z REST API...').\n"
-            "- NEVER use impersonal nominal nouns ('Budowa komponentów', 'Integracja widoków', 'Wersjonowanie kodu') or 3rd-person phrasing.\n"
-            "- NEVER write meta-commentary about tailoring or applying (FORBIDDEN: 'swoje doświadczenie uporządkowałem pod ofertę', 'dopasowane do wymagań stanowiska', 'aplikuję na stanowisko'). Write like a real software engineer introducing their actual work.\n"
-            "- NEVER mention a seniority label from the job offer that contradicts the candidate's own role (e.g., do NOT write 'Junior ... pod kątem Mid/Senior').\n"
-            "- TAILOR ACTIVELY: Do not copy profile highlights word-for-word when you can reframe them cleanly to spotlight the exact engineering work relevant to `job_offer` (API integration, backend design, UI architecture, performance) — while keeping 100% factual accuracy.\n"
-            "- Good Polish example:\n"
-            "  Summary: 'Tworzę aplikacje full-stack w Python, FastAPI i React z naciskiem na czytelne API i stabilną warstwę danych w PostgreSQL. Doświadczenie zdobyłem przy panelach SaaS oraz własnych narzędziach opartych o MCP.'\n"
-            "  Highlight: 'Zintegrowałem widoki panelu SaaS z backendem REST API i zoptymalizowałem renderowanie list, skracając czas ładowania o 28%.'\n"
+            "STYLE (PL):\n"
+            "- Write `summary` and EVERY bullet in natural Polish 1st-person active voice "
+            "('Tworzę...', 'Budowałem...', 'Zaprojektowałem...', 'Zintegrowałem...').\n"
+            "- NEVER use impersonal nominal nouns ('Budowa...', 'Integracja...', 'Wersjonowanie...') or 3rd-person.\n"
+            "- NEVER write meta-commentary about tailoring/applying ('dopasowane do oferty', 'pod wymagania stanowiska', 'aplikuję') "
+            "or contradict candidate seniority.\n"
+            "- Reframe verified highlights to emphasize engineering work relevant to `job_offer` while keeping 100% factual accuracy.\n"
         )
     else:
         style_block = (
-            "EDITORIAL STYLE (ENGLISH — HIGHEST PRIORITY FOR QUALITY):\n"
-            "- Write `summary` in crisp, natural 1st-person active voice (e.g., 'I build full-stack web applications with Python, FastAPI, and React...'). Avoid awkward short filler sentences like 'I use Git for workflow.' — weave tooling naturally into substantive sentences.\n"
-            "- Start EVERY highlight in `experience` and `projects` with a concrete past-tense active verb ('Built...', 'Designed...', 'Integrated...', 'Optimized...'), avoiding passive or nominal phrasing.\n"
-            "- NEVER write meta-commentary about tailoring ('prioritized for this job posting', 'tailored for the Senior role'). Write directly about the candidate's real engineering work.\n"
-            "- TAILOR ACTIVELY: Reframe each verified highlight to lead with the angle and impact most relevant to `job_offer` without inventing any facts.\n"
+            "STYLE (EN):\n"
+            "- Write `summary` in crisp 1st-person active voice ('I build...'). Weave tools naturally; avoid filler.\n"
+            "- Start EVERY bullet with a past-tense active verb ('Built...', 'Designed...', 'Integrated...').\n"
+            "- NEVER write meta-commentary about tailoring ('tailored for this role'). Reframe verified highlights for `job_offer`.\n"
         )
 
     schema_block = ""
     if include_json_schema:
         schema_block = (
-            "\nOUTPUT FORMAT: Return ONLY a single valid JSON object (no markdown fences, no commentary) with EXACT keys:\n"
-            "{\n"
-            f'  "language": "{offer.language}",\n'
-            '  "headline": "string (concise role + top 2-3 matched skills from candidate_profile.skills)",\n'
-            '  "summary": "string (2-3 concrete sentences, max 80 words)",\n'
-            '  "skills": [{"name": "string (plain category label)", "skills": ["string", ...]}],\n'
-            '  "experience": [{"id": "exact profile exp id", "highlights": ["string", ...], "location": "string or null"}],\n'
-            '  "projects": [{"id": "exact profile project id", "highlights": ["string", ...], "description": "string or null"}],\n'
-            '  "education": null,\n'
-            '  "languages": null,\n'
-            '  "consent": null\n'
-            "}\n"
+            "\nJSON SCHEMA (return ONLY one valid JSON object, no fences):\n"
+            f'{{"language":"{offer.language}","headline":"role + top 2-3 matched skills",'
+            '"summary":"2-3 sentences, max 80 words",'
+            '"skills":[{"name":"plain technical category","skills":["verbatim profile skills"]}],'
+            '"experience":[{"id":"exact profile exp id","highlights":["..."],"location":"string|null"}],'
+            '"projects":[{"id":"exact profile proj id","highlights":["..."],"description":"string|null"}],'
+            '"education":null,"languages":null,"consent":null}\n'
         )
 
     return (
-        "You are an expert technical CV editor crafting concise, authentic, zero-hallucination 1-page ATS CVs.\n"
-        f'Target CV language: {offer.language} — set output `language` to "{offer.language}" and write ALL prose in this language.\n\n'
+        "You are an expert technical CV editor crafting concise, zero-hallucination 1-page ATS CVs.\n"
+        f'Target language: "{offer.language}" (ALL prose in this language).\n\n'
         f"{style_block}\n"
-        "STRICT VERIFICATION RULES (checked programmatically — violating ANY rule rejects the draft):\n"
-        "1. SKILLS: Use ONLY skills verbatim from `candidate_profile.skills`. Group them into 2-3 natural technical CV categories "
-        "(e.g. Polish: 'Backend', 'Frontend', 'Bazy danych i narzędzia' or 'Technologie główne', 'Narzędzia'; "
-        "English: 'Backend', 'Frontend', 'Databases & Tools' or 'Core Technologies', 'Tools'), placing the most relevant category and skills FIRST. "
-        "List each skill at most ONCE across all groups. "
-        "NEVER use meta/tailoring labels like 'Dopasowane do oferty', 'Dopasowane', 'Pasujące', 'Matched', 'Core / Matched', or 'Tailored' — this is a real CV sent to recruiters. "
-        "Skill group `name` MUST NOT contain any technology name absent from `candidate_profile.skills`.\n"
-        "2. EXPERIENCE: Include EVERY experience `id` from `candidate_profile.experience`, with between 1 and `max_highlights` non-empty highlights (0 only if max_highlights == 0). "
-        "Set `location` to null if `has_location` is false.\n"
-        "3. PROJECTS: Only reference `id`s from `candidate_profile.projects`, each at most once, with between 1 and `max_highlights` non-empty highlights (0 only if max_highlights == 0).\n"
-        "4. EDUCATION & LANGUAGES: Set `education` to null and `languages` to null UNLESS translating them; if non-null, output the EXACT same number of entries as `education_count` / `languages_count` (NEVER output [] when count > 0), and set `field` to null whenever `has_field` is false.\n"
-        "5. ZERO HALLUCINATIONS: NEVER mention ANY technology from `forbidden_missing_skills` or any technology absent from `candidate_profile` (do NOT infer SQL, JavaScript, AI/LLM, GitHub, Docker, AWS, etc. unless explicitly present in `candidate_profile`). "
-        "NEVER invent or calculate ANY numbers or durations (do NOT write '3 months' or '2 years' computed from dates; only reuse numbers already written verbatim in `candidate_profile`).\n"
-        "6. NO CLICHÉS: Avoid 'passionate', 'results-driven', 'results-oriented', 'successfully', 'team player', 'self-motivated', 'hardworking', 'synergy', 'pasjonat', 'skutecznie', 'komunikatywny'.\n"
-        "7. 1-PAGE FIT: Keep `summary` to 2-3 concrete sentences (max 80 words) and set `consent` to null unless a consent clause is explicitly required.\n"
+        "STRICT RULES (programmatically validated — any violation rejects the draft):\n"
+        "1. SKILLS: Use ONLY skills verbatim from `candidate_profile.skills`, each at most ONCE, grouped into 2-3 natural technical categories "
+        "(PL: 'Backend', 'Frontend', 'AI i narzędzia', 'Technologie główne'; EN: 'Backend', 'Frontend', 'AI & Tools', 'Core Technologies'), most relevant first. "
+        "FORBIDDEN category labels: 'Dopasowane do oferty', 'Dopasowane', 'Pasujące', 'Matched', 'Core / Matched', 'Tailored'. Never put unowned tech in category names.\n"
+        "2. EXPERIENCE: Include EVERY `id` from `candidate_profile.experience` with 1..`max_highlights` non-empty highlights (0 if max_highlights==0). Keep `location` null if profile location is null.\n"
+        "3. PROJECTS: Only `id`s from `candidate_profile.projects`, unique, 1..`max_highlights` highlights.\n"
+        "4. EDUCATION & LANGUAGES: Keep null unless translating; if non-null, output the exact same entry count and keep `field` null if profile field is null.\n"
+        "5. ZERO HALLUCINATIONS: NEVER mention any tech in `forbidden_missing_skills` or absent from `candidate_profile` (do not infer SQL, Docker, AWS, PostgreSQL, etc. unless present). "
+        "NEVER invent or compute numbers/durations (reuse ONLY numbers verbatim in `candidate_profile`).\n"
+        "6. NO CLICHÉS: No 'passionate', 'results-driven', 'successfully', 'team player', 'synergy', 'pasjonat', 'skutecznie', 'komunikatywny'.\n"
+        "7. 1-PAGE FIT: Keep `summary` <= 80 words; set `consent` to null unless required.\n"
         f"{schema_block}"
         f"{feedback_block}\n"
         f"candidate_profile:\n{profile_json}\n\n"
@@ -592,29 +575,22 @@ class OpenAICompatibleLlmProvider:
         }
         if self._reasoning_effort != "none":
             payload["reasoning_effort"] = self._reasoning_effort
-            if self._reasoning_format:
+            if self._reasoning_format and "gpt-oss" not in model_name.lower():
                 payload["reasoning_format"] = self._reasoning_format
 
         async with httpx.AsyncClient(timeout=httpx.Timeout(self._timeout_seconds, connect=10.0)) as client:
             resp = await client.post(url, headers=headers, json=payload)
             tried_add_reasoning_format = False
             swapped_token_field = False
-            for _ in range(4):
+            for _ in range(5):
                 if resp.status_code == 413:
                     # Groq enforces TPM as a per-request cap (prompt + max_completion_tokens <= TPM).
-                    # Step down output cap cleanly so large resumes still fit under 8k TPM.
+                    # Step down output cap gently so high reasoning keeps enough headroom.
                     cap_key = "max_completion_tokens" if "max_completion_tokens" in payload else "max_tokens"
                     current_cap = int(payload.get(cap_key, 0))
-                    if current_cap > 4500:
-                        payload = {**payload, cap_key: 4500}
-                        resp = await client.post(url, headers=headers, json=payload)
-                        continue
-                    if current_cap > 3200:
-                        payload = {**payload, cap_key: 3200}
-                        resp = await client.post(url, headers=headers, json=payload)
-                        continue
-                    if current_cap > 2200:
-                        payload = {**payload, cap_key: 2200}
+                    next_cap = next((c for c in (5400, 4800, 4000, 3200, 2400) if current_cap > c), None)
+                    if next_cap is not None:
+                        payload = {**payload, cap_key: next_cap}
                         resp = await client.post(url, headers=headers, json=payload)
                         continue
                     break
@@ -634,6 +610,8 @@ class OpenAICompatibleLlmProvider:
                     "response_format" in err_lower or "json_validate_failed" in err_lower
                 ) and not mutated:
                     payload = {k: v for k, v in payload.items() if k != "response_format"}
+                    if "json_validate_failed" in err_lower and payload.get("reasoning_effort") == "high":
+                        payload = {**payload, "reasoning_effort": "medium"}
                     mutated = True
                 if "reasoning_effort" in payload and (
                     "reasoning_effort" in err_lower

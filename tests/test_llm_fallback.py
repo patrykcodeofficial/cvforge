@@ -98,7 +98,7 @@ def test_default_provider_chains() -> None:
         "qwen/qwen3.8-27b",
         "openai/gpt-oss-20b",
     ]
-    assert gq_provider.max_tokens == 6400
+    assert gq_provider.max_tokens == 5500
     assert gq_provider.reasoning_effort == "high"
 
 
@@ -437,11 +437,11 @@ async def test_groq_uses_max_completion_tokens_and_retries_413(
     )
     assert draft.language == "pl"
     assert len(sent_payloads) == 2
-    assert sent_payloads[0]["max_completion_tokens"] == 6400
+    assert sent_payloads[0]["max_completion_tokens"] == 5500
     assert "max_tokens" not in sent_payloads[0]
     assert sent_payloads[0]["reasoning_effort"] == "high"
-    assert sent_payloads[0]["reasoning_format"] == "parsed"
-    assert sent_payloads[1]["max_completion_tokens"] == 4500
+    assert "reasoning_format" not in sent_payloads[0]  # skipped proactively on gpt-oss models
+    assert sent_payloads[1]["max_completion_tokens"] == 5400
     assert provider.last_effective_reasoning_effort == "high"
     assert provider.last_reasoning_chars > 0
 
@@ -470,7 +470,7 @@ async def test_groq_strips_unsupported_reasoning_format_without_dropping_high_ef
                 return httpx.Response(
                     400,
                     request=req,
-                    text='{"error": {"message": "reasoning_format is not supported for openai/gpt-oss-120b"}}',
+                    text='{"error": {"message": "reasoning_format is not supported for qwen/qwen3.8-27b"}}',
                 )
             return httpx.Response(
                 200,
@@ -491,7 +491,7 @@ async def test_groq_strips_unsupported_reasoning_format_without_dropping_high_ef
 
     monkeypatch.setattr(httpx, "AsyncClient", _GroqFormatRetryClient)
 
-    cfg = Settings(llm_provider="groq", groq_api_key="gsk-test")
+    cfg = Settings(llm_provider="groq", groq_api_key="gsk-test", groq_model="qwen/qwen3.8-27b")
     provider = get_llm_provider(cfg)
     assert isinstance(provider, OpenAICompatibleLlmProvider)
     draft = await provider.draft_cv(
