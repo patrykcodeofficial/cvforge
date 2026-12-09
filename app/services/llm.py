@@ -7,9 +7,10 @@ import contextlib
 import json
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 from app.config import Settings, get_settings
 from app.schemas.cv import (
@@ -26,6 +27,22 @@ from app.schemas.profile import CandidateProfile
 from app.services.skills import SKILL_CATALOG, contains_term, skill_key
 
 logger = logging.getLogger(__name__)
+
+DraftStreamCallback = Callable[[dict[str, Any]], Awaitable[None]]
+_DRAFT_STREAM_CALLBACK: ContextVar[DraftStreamCallback | None] = ContextVar(
+    "cvforge_draft_stream_callback",
+    default=None,
+)
+
+
+@contextlib.contextmanager
+def draft_stream_context(callback: DraftStreamCallback | None) -> Iterator[None]:
+    """Activate a per-request async callback receiving partial Gemini CV drafts."""
+    token = _DRAFT_STREAM_CALLBACK.set(callback)
+    try:
+        yield
+    finally:
+        _DRAFT_STREAM_CALLBACK.reset(token)
 
 
 @dataclass
@@ -280,6 +297,7 @@ class GeminiLlmProvider:
                 chain.append(clean)
         self._models: list[str] = chain or [model]
         self._timeout_seconds: float = max(2.0, float(timeout_seconds))
+        self._stream_throttle_seconds: float = 0.06
         self._last_provider: str = f"gemini:{self._models[0]}"
         self._fallback = LocalTemplateLlmProvider()
 
@@ -329,6 +347,123 @@ class GeminiLlmProvider:
                 with contextlib.suppress(Exception):
                     await aclose()
 
+    async def _call_single_model_stream(
+        self,
+        model_name: str,
+        prompt: str,
+        callback: DraftStreamCallback,
+        attempt: int,
+    ) -> TailoredCvDraft | None:
+        from google import genai
+        from google.genai import types
+
+        from app.services.partial_json import parse_partial_json_object
+
+        timeout_ms = int(self._timeout_seconds * 1000)
+        client = genai.Client(
+            api_key=self._api_key,
+            http_options=types.HttpOptions(
+                timeout=timeout_ms,
+                retry_options=types.HttpRetryOptions(attempts=1),
+            ),
+        )
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._timeout_seconds
+        buffer_parts: list[str] = []
+        last_emit_time = 0.0
+        last_emitted_len = 0
+        last_emitted_parsed: dict[str, Any] | None = None
+        stream_iter: Any = None
+
+        def _remaining() -> float:
+            rem = deadline - loop.time()
+            if rem <= 0:
+                raise TimeoutError(
+                    f"Gemini streaming model {model_name} exceeded {self._timeout_seconds:.1f}s deadline"
+                )
+            return rem
+
+        try:
+            stream = await asyncio.wait_for(
+                client.aio.models.generate_content_stream(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        temperature=0.2,
+                        response_mime_type="application/json",
+                        response_schema=TailoredCvDraft,
+                    ),
+                ),
+                timeout=_remaining(),
+            )
+            stream_iter = stream.__aiter__()
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=_remaining())
+                except StopAsyncIteration:
+                    break
+
+                chunk_text = getattr(chunk, "text", None) or ""
+                if not chunk_text:
+                    continue
+                buffer_parts.append(chunk_text)
+                full_text = "".join(buffer_parts)
+
+                now = loop.time()
+                delta = len(full_text) - last_emitted_len
+                should_emit = (
+                    last_emit_time == 0.0
+                    or (now - last_emit_time) >= self._stream_throttle_seconds
+                    or delta >= 40
+                )
+                if should_emit:
+                    parsed = parse_partial_json_object(full_text)
+                    if parsed and parsed != last_emitted_parsed:
+                        last_emit_time = now
+                        last_emitted_len = len(full_text)
+                        last_emitted_parsed = parsed
+                        with contextlib.suppress(Exception):
+                            await callback(
+                                {
+                                    "attempt": attempt,
+                                    "model": model_name,
+                                    "partial": parsed,
+                                }
+                            )
+
+            final_text = "".join(buffer_parts).strip()
+            if not final_text:
+                return None
+
+            if len(final_text) > last_emitted_len:
+                parsed = parse_partial_json_object(final_text)
+                if parsed and parsed != last_emitted_parsed:
+                    with contextlib.suppress(Exception):
+                        await callback(
+                            {
+                                "attempt": attempt,
+                                "model": model_name,
+                                "partial": parsed,
+                            }
+                        )
+
+            if final_text.startswith("```"):
+                final_text = re.sub(r"^```(?:json)?\s*", "", final_text, count=1, flags=re.IGNORECASE)
+                final_text = re.sub(r"\s*```\s*$", "", final_text, count=1).strip()
+
+            return TailoredCvDraft.model_validate_json(final_text)
+        finally:
+            if stream_iter is not None:
+                iter_aclose = getattr(stream_iter, "aclose", None)
+                if callable(iter_aclose):
+                    with contextlib.suppress(Exception):
+                        await iter_aclose()
+            aio_client = getattr(client, "aio", None)
+            aclose = getattr(aio_client, "aclose", None)
+            if callable(aclose):
+                with contextlib.suppress(Exception):
+                    await aclose()
+
     async def draft_cv(
         self,
         profile: CandidateProfile,
@@ -338,9 +473,15 @@ class GeminiLlmProvider:
         attempt: int,
     ) -> TailoredCvDraft:
         prompt = self._build_prompt(profile, offer, evidence, feedback, attempt)
+        stream_callback = _DRAFT_STREAM_CALLBACK.get()
         for model_name in self._models:
             try:
-                draft = await self._call_single_model(model_name, prompt)
+                if stream_callback is not None:
+                    draft = await self._call_single_model_stream(
+                        model_name, prompt, stream_callback, attempt
+                    )
+                else:
+                    draft = await self._call_single_model(model_name, prompt)
                 if draft is not None:
                     self._last_provider = f"gemini:{model_name}"
                     return draft

@@ -397,6 +397,7 @@
 
     /* Strict Monochrome ATS Layout A Sheet */
     .cvf-a4-sheet {
+      position: relative;
       background-color: #FFFFFF;
       border: 1px solid rgba(31, 24, 21, 0.10);
       border-radius: 2px;
@@ -634,6 +635,63 @@
         animation: none;
         background: rgba(31, 24, 21, 0.07);
       }
+
+      .cvf-stream-caret {
+        animation: none;
+        opacity: 0.85;
+      }
+    }
+
+    /* Live-Writing A4 Sheet Streaming Mode */
+    .cvf-sheet-progress-track {
+      display: none;
+    }
+
+    .cvf-a4-streaming .cvf-sheet-progress-track {
+      display: block;
+    }
+
+    .cvf-a4-streaming .cvf-inline-add,
+    .cvf-a4-streaming .cvf-inline-del {
+      display: none !important;
+    }
+
+    .cvf-a4-streaming .cvf-editable {
+      cursor: default;
+      pointer-events: none;
+    }
+
+    .cvf-a4-streaming .cvf-editable:hover,
+    .cvf-a4-streaming .cvf-editable:focus {
+      background-color: transparent;
+      box-shadow: none;
+    }
+
+    .cvf-a4-streaming .cvf-editable:empty::before {
+      content: none;
+    }
+
+    .cvf-stream-caret {
+      display: inline-block;
+      width: 2px;
+      height: 1em;
+      margin-left: 2px;
+      vertical-align: -0.14em;
+      border-radius: 1px;
+      background-color: #D46C3B;
+      animation: cvfCaretBlink 900ms steps(1, end) infinite;
+    }
+
+    @keyframes cvfCaretBlink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0.12; }
+    }
+
+    .cvf-skel-section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 4px 0 2px;
     }
 
     .cvf-offer-scroll {
@@ -798,7 +856,7 @@
     }
 
     @media print {
-      .cvf-no-print, #cvGeneratingSkeleton { display: none !important; }
+      .cvf-no-print, #cvGeneratingSkeleton, .cvf-sheet-progress-track, .cvf-stream-caret { display: none !important; }
       html, .cvf-body { background: #FFFFFF !important; }
       .cvf-split-right, .cvf-stage-studio .cvf-split-right { background: #FFFFFF !important; padding: 0 !important; }
       .cvf-print-grid { display: block !important; }
@@ -1453,6 +1511,9 @@
 
               <!-- Strict Monochrome ATS Layout A Sheet -->
               <article id="cvA4Sheet" class="cvf-a4-sheet" spellcheck="false">
+                <div id="cvSheetProgressTrack" class="cvf-gen-progress-track cvf-sheet-progress-track cvf-no-print" aria-hidden="true">
+                  <div id="cvSheetProgressBar" class="cvf-gen-progress-fill"></div>
+                </div>
                 <header>
                   <h1 id="cvPreviewName" class="cvf-editable" contenteditable="true" spellcheck="false" data-placeholder="Imię i nazwisko"></h1>
                   <p id="cvPreviewHeadline" class="ats-headline cvf-editable" contenteditable="true" spellcheck="false" data-placeholder="Nagłówek / rola"></p>
@@ -1601,6 +1662,7 @@
         cvSaving: false,
         cvDirty: false,
         cvHasSavedEdits: false,
+        streamingCvStarted: false,
         mobileResultTab: 'cv',   // 'offer' | 'cv'
         lastRunId: null,
         lastCvResult: null,
@@ -1744,6 +1806,8 @@
         resultCvColumn: document.getElementById('resultCvColumn'),
         cvWarningBanner: document.getElementById('cvWarningBanner'),
         cvA4Sheet: document.getElementById('cvA4Sheet'),
+        cvSheetProgressTrack: document.getElementById('cvSheetProgressTrack'),
+        cvSheetProgressBar: document.getElementById('cvSheetProgressBar'),
         cvPreviewName: document.getElementById('cvPreviewName'),
         cvPreviewHeadline: document.getElementById('cvPreviewHeadline'),
         cvPreviewContact: document.getElementById('cvPreviewContact'),
@@ -2825,12 +2889,14 @@
         const isRunning = state.rightStage === 'running';
         const isResult = state.rightStage === 'result';
         const isStudio = state.appStage === 'workspace' && (isRunning || isResult);
+        const showLiveSheet = isResult || (isRunning && state.streamingCvStarted);
         els.appMain.classList.toggle('cvf-stage-studio', isStudio);
         els.rightStateBrowse.classList.toggle('hidden', state.rightStage !== 'browse');
         els.rightStateOffer.classList.toggle('hidden', state.rightStage !== 'offer');
         els.rightStateResult.classList.toggle('hidden', !isRunning && !isResult);
-        els.cvGeneratingSkeleton.classList.toggle('hidden', !isRunning);
-        els.cvA4Sheet.classList.toggle('hidden', !isResult);
+        els.cvGeneratingSkeleton.classList.toggle('hidden', !(isRunning && !state.streamingCvStarted));
+        els.cvA4Sheet.classList.toggle('hidden', !showLiveSheet);
+        els.cvA4Sheet.classList.toggle('cvf-a4-streaming', isRunning && state.streamingCvStarted);
         els.btnDownloadPdf.classList.toggle('hidden', !isResult);
         els.btnBackToOffers.textContent = isRunning ? '← Anuluj' : '← Wróć do ofert';
         if (isRunning) {
@@ -3024,8 +3090,313 @@
         }
       }
 
+      function setCvSheetEditable(enabled) {
+        const val = enabled ? 'true' : 'false';
+        els.cvPreviewName.setAttribute('contenteditable', val);
+        els.cvPreviewHeadline.setAttribute('contenteditable', val);
+        els.cvPreviewSummary.setAttribute('contenteditable', val);
+        els.cvConsentBlock.setAttribute('contenteditable', val);
+      }
+
+      function createStreamCaret() {
+        const caret = document.createElement('span');
+        caret.className = 'cvf-stream-caret';
+        caret.setAttribute('aria-hidden', 'true');
+        return caret;
+      }
+
+      function appendShimmerBlock(container, widths) {
+        const wrap = document.createElement('span');
+        wrap.className = 'cvf-skel-section';
+        widths.forEach(function (w) {
+          const bar = document.createElement('span');
+          bar.className = 'cvf-skel-bar h-3';
+          bar.style.width = w;
+          wrap.appendChild(bar);
+        });
+        container.appendChild(wrap);
+      }
+
+      function renderStreamingCvPreview(cv, activeField) {
+        if (!cv) return;
+        const isEn = cv.language === 'en';
+        const basics = cv.basics || {};
+        setCvSheetEditable(false);
+
+        els.cvPreviewName.textContent = basics.name || state.profile.name || '';
+
+        els.cvPreviewHeadline.innerHTML = '';
+        if (cv.headline) {
+          els.cvPreviewHeadline.appendChild(document.createTextNode(cv.headline));
+          if (activeField === 'headline') {
+            els.cvPreviewHeadline.appendChild(createStreamCaret());
+          }
+        } else if (activeField === 'headline') {
+          els.cvPreviewHeadline.appendChild(createStreamCaret());
+        }
+
+        els.cvPreviewContact.innerHTML = '';
+        const contactParts = [];
+        if (basics.location) contactParts.push(basics.location);
+        if (basics.email) contactParts.push(basics.email);
+        if (basics.phone) contactParts.push(basics.phone);
+        (basics.links || []).forEach(function (lnk) {
+          if (lnk && lnk.url) contactParts.push(displayUrl(lnk.url));
+        });
+        els.cvPreviewContact.classList.toggle('hidden', contactParts.length === 0);
+        contactParts.forEach(function (txt, idx) {
+          if (idx > 0) els.cvPreviewContact.appendChild(document.createTextNode(' · '));
+          const sp = document.createElement('span');
+          sp.textContent = txt;
+          els.cvPreviewContact.appendChild(sp);
+        });
+
+        els.cvHeadingSummary.textContent = isEn ? 'Summary' : 'Podsumowanie';
+        els.cvHeadingSkills.textContent = isEn ? 'Skills' : 'Umiejętności';
+        els.cvHeadingExperience.textContent = isEn ? 'Experience' : 'Doświadczenie';
+        els.cvHeadingProjects.textContent = isEn ? 'Projects' : 'Projekty';
+        els.cvHeadingEducation.textContent = isEn ? 'Education' : 'Edukacja';
+        els.cvHeadingLanguages.textContent = isEn ? 'Languages' : 'Języki';
+
+        // Summary
+        els.cvSummaryBlock.classList.remove('hidden');
+        els.cvPreviewSummary.innerHTML = '';
+        if (cv.summary) {
+          els.cvPreviewSummary.appendChild(document.createTextNode(cv.summary));
+          if (activeField === 'summary') {
+            els.cvPreviewSummary.appendChild(createStreamCaret());
+          }
+        } else if (activeField === 'summary') {
+          els.cvPreviewSummary.appendChild(createStreamCaret());
+        } else {
+          appendShimmerBlock(els.cvPreviewSummary, ['96%', '78%']);
+        }
+
+        // Skills
+        els.cvSkillsBlock.classList.remove('hidden');
+        els.cvPreviewSkills.innerHTML = '';
+        const skillGroups = Array.isArray(cv.skills) ? cv.skills : [];
+        if (skillGroups.length > 0) {
+          skillGroups.forEach(function (group, gIdx) {
+            const p = document.createElement('p');
+            if (group.name) {
+              const strong = document.createElement('strong');
+              strong.textContent = group.name;
+              p.appendChild(strong);
+            }
+            const items = Array.isArray(group.skills) ? group.skills : [];
+            if (items.length > 0) {
+              p.appendChild(document.createTextNode((group.name ? ': ' : '') + items.join(', ')));
+            }
+            if (activeField === 'skills' && gIdx === skillGroups.length - 1) {
+              p.appendChild(createStreamCaret());
+            }
+            els.cvPreviewSkills.appendChild(p);
+          });
+        } else if (activeField === 'skills') {
+          const p = document.createElement('p');
+          p.appendChild(createStreamCaret());
+          els.cvPreviewSkills.appendChild(p);
+        } else {
+          appendShimmerBlock(els.cvPreviewSkills, ['86%', '72%']);
+        }
+
+        const expItems = Array.isArray(cv.experience) ? cv.experience : [];
+        const projItems = Array.isArray(cv.projects) ? cv.projects : [];
+        const eduItems = Array.isArray(cv.education) ? cv.education : [];
+        const langItems = Array.isArray(cv.languages) ? cv.languages : [];
+        const expectExp = state.profile.experience.length > 0 || state.usingCustomExperienceText;
+        const expectProj = state.profile.projects.length > 0 || state.usingCustomExperienceText;
+        const expectEdu = state.profile.education.length > 0;
+        const expectLangs = state.profile.languages.length > 0;
+
+        // Experience
+        els.cvPreviewExperience.innerHTML = '';
+        if (expItems.length > 0) {
+          els.cvExperienceBlock.classList.remove('hidden');
+          expItems.forEach(function (job, eIdx) {
+            const isLastExp = eIdx === expItems.length - 1;
+            const wrapper = document.createElement('div');
+            wrapper.className = 'ats-item';
+
+            const row = document.createElement('div');
+            row.className = 'ats-row';
+
+            const left = document.createElement('p');
+            const strong = document.createElement('strong');
+            strong.textContent = job.role || '';
+            left.appendChild(strong);
+            const secondary = [job.company, job.location].filter(Boolean).join(', ');
+            if (secondary) {
+              left.appendChild(document.createTextNode(' · ' + secondary));
+            }
+            row.appendChild(left);
+
+            const dates = formatDateRange(job, isEn);
+            if (dates) {
+              const right = document.createElement('p');
+              right.className = 'ats-when';
+              right.textContent = dates;
+              row.appendChild(right);
+            }
+            wrapper.appendChild(row);
+
+            const bullets = Array.isArray(job.highlights) ? job.highlights : [];
+            if (bullets.length > 0) {
+              const ul = document.createElement('ul');
+              bullets.forEach(function (b, bIdx) {
+                const li = document.createElement('li');
+                li.appendChild(document.createTextNode(b));
+                if (activeField === 'experience' && isLastExp && bIdx === bullets.length - 1) {
+                  li.appendChild(createStreamCaret());
+                }
+                ul.appendChild(li);
+              });
+              wrapper.appendChild(ul);
+            } else if (activeField === 'experience' && isLastExp) {
+              const ul = document.createElement('ul');
+              const li = document.createElement('li');
+              li.appendChild(createStreamCaret());
+              ul.appendChild(li);
+              wrapper.appendChild(ul);
+            }
+            els.cvPreviewExperience.appendChild(wrapper);
+          });
+        } else if (expectExp && projItems.length === 0 && eduItems.length === 0 && langItems.length === 0) {
+          els.cvExperienceBlock.classList.remove('hidden');
+          appendShimmerBlock(els.cvPreviewExperience, ['52%', '94%', '84%']);
+        } else {
+          els.cvExperienceBlock.classList.add('hidden');
+        }
+
+        // Projects
+        els.cvPreviewProjects.innerHTML = '';
+        if (projItems.length > 0) {
+          els.cvProjectsBlock.classList.remove('hidden');
+          projItems.forEach(function (proj, pIdx) {
+            const isLastProj = pIdx === projItems.length - 1;
+            const wrapper = document.createElement('div');
+            wrapper.className = 'ats-item';
+
+            const row = document.createElement('div');
+            row.className = 'ats-row';
+
+            const left = document.createElement('p');
+            const strong = document.createElement('strong');
+            strong.textContent = proj.name || '';
+            left.appendChild(strong);
+            if (proj.description) {
+              left.appendChild(document.createTextNode(' · ' + proj.description));
+            }
+            row.appendChild(left);
+
+            const note = proj.url ? displayUrl(proj.url) : (proj.dates || '');
+            if (note) {
+              const right = document.createElement('p');
+              right.className = 'ats-when';
+              right.textContent = note;
+              row.appendChild(right);
+            }
+            wrapper.appendChild(row);
+
+            const bullets = Array.isArray(proj.highlights) ? proj.highlights : [];
+            if (bullets.length > 0) {
+              const ul = document.createElement('ul');
+              bullets.forEach(function (b, bIdx) {
+                const li = document.createElement('li');
+                li.appendChild(document.createTextNode(b));
+                if (activeField === 'projects' && isLastProj && bIdx === bullets.length - 1) {
+                  li.appendChild(createStreamCaret());
+                }
+                ul.appendChild(li);
+              });
+              wrapper.appendChild(ul);
+            } else if (activeField === 'projects' && isLastProj) {
+              const ul = document.createElement('ul');
+              const li = document.createElement('li');
+              li.appendChild(createStreamCaret());
+              ul.appendChild(li);
+              wrapper.appendChild(ul);
+            }
+            els.cvPreviewProjects.appendChild(wrapper);
+          });
+        } else if (expectProj && eduItems.length === 0 && langItems.length === 0 && !cv.consent) {
+          els.cvProjectsBlock.classList.remove('hidden');
+          appendShimmerBlock(els.cvPreviewProjects, ['48%', '90%', '76%']);
+        } else {
+          els.cvProjectsBlock.classList.add('hidden');
+        }
+
+        // Education
+        els.cvPreviewEducation.innerHTML = '';
+        if (eduItems.length > 0) {
+          els.cvEducationBlock.classList.remove('hidden');
+          eduItems.forEach(function (edu) {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'ats-item';
+            const row = document.createElement('div');
+            row.className = 'ats-row';
+            const left = document.createElement('p');
+            const strong = document.createElement('strong');
+            strong.textContent = edu.institution || '';
+            left.appendChild(strong);
+            const details = [edu.degree, edu.field].filter(Boolean).join(', ');
+            if (details) {
+              left.appendChild(document.createTextNode(' · ' + details));
+            }
+            row.appendChild(left);
+            const dates = formatDateRange(edu, isEn);
+            if (dates) {
+              const right = document.createElement('p');
+              right.className = 'ats-when';
+              right.textContent = dates;
+              row.appendChild(right);
+            }
+            wrapper.appendChild(row);
+            els.cvPreviewEducation.appendChild(wrapper);
+          });
+        } else if (expectEdu) {
+          els.cvEducationBlock.classList.remove('hidden');
+          appendShimmerBlock(els.cvPreviewEducation, ['66%']);
+        } else {
+          els.cvEducationBlock.classList.add('hidden');
+        }
+
+        // Languages
+        els.cvPreviewLanguages.innerHTML = '';
+        if (langItems.length > 0) {
+          els.cvLanguagesBlock.classList.remove('hidden');
+          langItems.forEach(function (l, lIdx) {
+            if (lIdx > 0) els.cvPreviewLanguages.appendChild(document.createTextNode(' · '));
+            const sp = document.createElement('span');
+            sp.textContent = l.name + ' (' + l.level + ')';
+            els.cvPreviewLanguages.appendChild(sp);
+          });
+        } else if (expectLangs) {
+          els.cvLanguagesBlock.classList.remove('hidden');
+          appendShimmerBlock(els.cvPreviewLanguages, ['44%']);
+        } else {
+          els.cvLanguagesBlock.classList.add('hidden');
+        }
+
+        // Optional Consent
+        els.btnAddConsent.classList.add('hidden');
+        if (cv.consent) {
+          els.cvConsentBlock.classList.remove('hidden');
+          els.cvConsentBlock.innerHTML = '';
+          els.cvConsentBlock.appendChild(document.createTextNode(cv.consent));
+          if (activeField === 'consent') {
+            els.cvConsentBlock.appendChild(createStreamCaret());
+          }
+        } else {
+          els.cvConsentBlock.textContent = '';
+          els.cvConsentBlock.classList.add('hidden');
+        }
+      }
+
       function renderCvFromApiResult(cv) {
         if (!cv) return;
+        setCvSheetEditable(true);
         const isEn = cv.language === 'en';
         if (!cv.basics) cv.basics = { name: '', email: '', phone: null, location: null, links: [] };
         const basics = cv.basics;
@@ -3583,6 +3954,8 @@
         state.cvDirty = false;
         state.cvHasSavedEdits = false;
         state.cvSaving = false;
+        state.streamingCvStarted = false;
+        setCvSheetEditable(true);
         state.mobileResultTab = 'cv';
         state.offerText = '';
         state.usingCustomExperienceText = false;
@@ -3668,8 +4041,10 @@
         const controller = new AbortController();
         state.activeStreamController = controller;
 
-        // Open Full-Width Split-View Studio immediately: offer on left, crisp A4 skeleton on right
+        // Open Full-Width Split-View Studio immediately: offer on left, crisp A4 skeleton -> live streaming A4 paper on right
         state.mobileResultTab = 'cv';
+        state.streamingCvStarted = false;
+        els.cvSheetProgressBar.style.width = '42%';
         renderResultOfferPreview();
         renderMobileResultTab();
         els.cvSkelName.textContent = (state.profile.name || '').trim() || 'Tworzenie CV…';
@@ -3719,16 +4094,54 @@
               if (!dataStr) continue;
               const parsed = JSON.parse(dataStr);
 
-              if (eventType === 'step') {
-                const idx = GENERATION_STEPS.findIndex(function (s) { return s.node === parsed.node; });
-                if (idx !== -1) {
-                  const isVerifyRetry = parsed.node === 'verify_and_fit' &&
-                    (parsed.fitsOnePage === false || Number(parsed.violations || 0) > 0);
-                  if (isVerifyRetry) {
-                    renderGenerationProgress(2, 2);
-                  } else {
-                    const nextIdx = Math.min(idx + 1, GENERATION_STEPS.length - 1);
-                    renderGenerationProgress(nextIdx, idx + 1);
+              if (eventType === 'partial') {
+                if (parsed && parsed.cv) {
+                  if (!state.streamingCvStarted) {
+                    state.streamingCvStarted = true;
+                    renderRightStage();
+                  }
+                  const activeField = parsed.activeField || 'headline';
+                  renderStreamingCvPreview(parsed.cv, activeField);
+                  const fieldProgressMap = {
+                    headline: 48,
+                    summary: 58,
+                    skills: 68,
+                    experience: 78,
+                    projects: 86,
+                    consent: 90
+                  };
+                  els.cvSheetProgressBar.style.width = (fieldProgressMap[activeField] || 52) + '%';
+                  const attemptNum = Number(parsed.attempt || 1);
+                  els.cvEditStatus.textContent = attemptNum > 1
+                    ? 'Dopasowanie do 1 strony A4…'
+                    : 'Redakcja pod ATS…';
+                  els.cvEditStatus.className = 'text-xs text-[#B85628] font-medium';
+                }
+              } else if (eventType === 'step') {
+                if (state.streamingCvStarted) {
+                  if (parsed.node === 'draft_cv') {
+                    els.cvSheetProgressBar.style.width = '93%';
+                    els.cvEditStatus.textContent = 'Weryfikacja 1 strony A4…';
+                    els.cvEditStatus.className = 'text-xs text-[#B85628] font-medium';
+                  } else if (parsed.node === 'verify_and_fit') {
+                    const isVerifyRetry = parsed.fitsOnePage === false || Number(parsed.violations || 0) > 0;
+                    els.cvSheetProgressBar.style.width = isVerifyRetry ? '72%' : '98%';
+                    els.cvEditStatus.textContent = isVerifyRetry
+                      ? 'Dopasowanie do 1 strony A4…'
+                      : 'Finalizowanie CV…';
+                    els.cvEditStatus.className = 'text-xs text-[#B85628] font-medium';
+                  }
+                } else {
+                  const idx = GENERATION_STEPS.findIndex(function (s) { return s.node === parsed.node; });
+                  if (idx !== -1) {
+                    const isVerifyRetry = parsed.node === 'verify_and_fit' &&
+                      (parsed.fitsOnePage === false || Number(parsed.violations || 0) > 0);
+                    if (isVerifyRetry) {
+                      renderGenerationProgress(2, 2);
+                    } else {
+                      const nextIdx = Math.min(idx + 1, GENERATION_STEPS.length - 1);
+                      renderGenerationProgress(nextIdx, idx + 1);
+                    }
                   }
                 }
               } else if (eventType === 'complete') {
@@ -3761,9 +4174,17 @@
             throw new Error('Brak wyniku z serwera.');
           }
 
-          renderGenerationProgress(GENERATION_STEPS.length - 1, GENERATION_STEPS.length);
-          await sleep(140);
+          const wasLiveStreaming = state.streamingCvStarted;
+          if (wasLiveStreaming) {
+            els.cvSheetProgressBar.style.width = '100%';
+            await sleep(80);
+          } else {
+            renderGenerationProgress(GENERATION_STEPS.length - 1, GENERATION_STEPS.length);
+            await sleep(140);
+          }
+          if (controller.signal.aborted) return;
 
+          state.streamingCvStarted = false;
           state.lastRunId = finalData.runId;
           state.lastCvResult = finalData.cv;
           state.originalCvResult = deepClone(finalData.cv);
@@ -3787,11 +4208,15 @@
           state.rightStage = 'result';
           renderRightStage();
           updateCvEditToolbar();
-          els.cvA4Sheet.classList.remove('cvf-fade-in');
-          void els.cvA4Sheet.offsetWidth;
-          els.cvA4Sheet.classList.add('cvf-fade-in');
+          if (!wasLiveStreaming) {
+            els.cvA4Sheet.classList.remove('cvf-fade-in');
+            void els.cvA4Sheet.offsetWidth;
+            els.cvA4Sheet.classList.add('cvf-fade-in');
+          }
         } catch (err) {
           if (err && err.name === 'AbortError') return;
+          state.streamingCvStarted = false;
+          setCvSheetEditable(true);
           state.rightStage = state.returnStageOnError === 'offer' && state.selectedOfferItem ? 'offer' : 'browse';
           renderRightStage();
           showToast(err.message || 'Nie udało się wygenerować CV.');
@@ -4061,6 +4486,8 @@
       els.btnBackToOffers.addEventListener('click', function () {
         const wasRunning = state.rightStage === 'running';
         cancelActiveStream();
+        state.streamingCvStarted = false;
+        setCvSheetEditable(true);
         if (wasRunning && state.returnStageOnError === 'offer' && state.selectedOfferItem) {
           state.rightStage = 'offer';
           renderRightStage();
