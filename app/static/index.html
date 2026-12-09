@@ -656,25 +656,19 @@
       100% { background-position: -100% 0; }
     }
 
-    /* Post-generation 60fps Typewriter Reveal on Verified A4 Sheet */
-    .cvf-type-caret {
-      display: inline-block;
-      width: 2px;
-      height: 1em;
-      margin-left: 2px;
-      vertical-align: -0.14em;
-      background-color: #D46C3B;
-      border-radius: 1px;
-      animation: cvfCaretBlink 0.72s steps(2, start) infinite;
+    /* Post-generation Zero-Reflow Soft-Ink Reveal on Verified A4 Sheet */
+    .cvf-a4-reveal-enter {
+      animation: cvfSheetSettle 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
     }
 
-    @keyframes cvfCaretBlink {
-      0%, 50% { opacity: 1; }
-      51%, 100% { opacity: 0; }
+    @keyframes cvfSheetSettle {
+      from { opacity: 0.42; }
+      to { opacity: 1; }
     }
 
     .cvf-a4-typing {
       cursor: pointer;
+      user-select: none;
     }
 
     .cvf-a4-typing .cvf-inline-add,
@@ -683,15 +677,33 @@
       pointer-events: none;
     }
 
-    .cvf-type-section-pending {
+    .cvf-reveal-block {
       opacity: 0;
-      transform: translateY(4px);
+      transform: translateY(5px);
+      transition:
+        opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
+        transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: opacity, transform;
     }
 
-    .cvf-type-section-shown {
+    .cvf-reveal-block.is-on {
       opacity: 1;
       transform: translateY(0);
-      transition: opacity 240ms ease, transform 240ms ease;
+    }
+
+    .cvf-ink-w {
+      display: inline;
+      opacity: 0;
+      color: #9A502D;
+      transition:
+        opacity 280ms cubic-bezier(0.22, 1, 0.36, 1),
+        color 420ms ease;
+      will-change: opacity;
+    }
+
+    .cvf-ink-w.is-on {
+      opacity: 1;
+      color: inherit;
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -699,9 +711,18 @@
         animation: none;
         background: rgba(31, 24, 21, 0.07);
       }
-      .cvf-sheet-sheen,
-      .cvf-type-caret {
+      .cvf-sheet-sheen {
         display: none;
+      }
+      .cvf-a4-reveal-enter {
+        animation: none;
+      }
+      .cvf-reveal-block,
+      .cvf-ink-w {
+        opacity: 1 !important;
+        transform: none !important;
+        color: inherit !important;
+        transition: none !important;
       }
     }
 
@@ -3689,135 +3710,169 @@
         const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         if (reduceMotion) return;
 
-        // Collect rendered plain-text targets in natural top-to-bottom reading order
-        const targets = [];
-        function addTarget(el, sectionEl) {
+        // Zero-reflow soft-ink reveal: pre-wrap words into inline opacity-0 spans so
+        // the A4 layout never jumps or reflows while words glide smoothly into view.
+        const wordTargets = [];
+        const revealBlocks = [];
+        const seenBlocks = new Set();
+        const plan = [];
+
+        function queueBlock(el, pauseMs) {
+          if (!el || el.classList.contains('hidden') || seenBlocks.has(el)) return;
+          seenBlocks.add(el);
+          revealBlocks.push(el);
+          plan.push({ type: 'block', el: el, pauseMs: pauseMs || 45 });
+        }
+
+        function queueWords(el) {
           if (!el || el.classList.contains('hidden')) return;
-          const text = el.textContent || '';
-          if (!text.trim()) return;
-          targets.push({ el: el, fullText: text, sectionEl: sectionEl || null });
+          const fullText = el.textContent || '';
+          if (!fullText.trim()) return;
+          const tokens = fullText.match(/\S+\s*/g) || [fullText];
+          wordTargets.push({ el: el, fullText: fullText, tokens: tokens, spans: [] });
+          plan.push({ type: 'words', target: wordTargets[wordTargets.length - 1] });
         }
 
-        addTarget(els.cvPreviewHeadline, null);
-        addTarget(els.cvPreviewSummary, els.cvSummaryBlock);
-        Array.from(els.cvPreviewSkills.querySelectorAll('.cvf-edit-skill-row > span.cvf-editable')).forEach(function (sp) {
-          addTarget(sp, els.cvSkillsBlock);
-        });
-        Array.from(els.cvPreviewExperience.querySelectorAll('.cvf-edit-li > span.cvf-editable')).forEach(function (sp) {
-          addTarget(sp, els.cvExperienceBlock);
-        });
-        Array.from(els.cvPreviewProjects.querySelectorAll('.cvf-edit-li > span.cvf-editable')).forEach(function (sp) {
-          addTarget(sp, els.cvProjectsBlock);
-        });
+        // Top-to-bottom natural reading cadence across the verified A4 sheet
+        queueWords(els.cvPreviewHeadline);
+
+        if (!els.cvSummaryBlock.classList.contains('hidden')) {
+          queueBlock(els.cvSummaryBlock, 65);
+          queueWords(els.cvPreviewSummary);
+        }
+
+        if (!els.cvSkillsBlock.classList.contains('hidden')) {
+          queueBlock(els.cvSkillsBlock, 70);
+          Array.from(els.cvPreviewSkills.querySelectorAll('.cvf-edit-skill-row')).forEach(function (row) {
+            queueBlock(row, 35);
+            queueWords(row.querySelector(':scope > span.cvf-editable'));
+          });
+        }
+
+        if (!els.cvExperienceBlock.classList.contains('hidden')) {
+          queueBlock(els.cvExperienceBlock, 75);
+          Array.from(els.cvPreviewExperience.querySelectorAll('.ats-item')).forEach(function (item) {
+            queueBlock(item.querySelector('.ats-item-head'), 45);
+            Array.from(item.querySelectorAll('.cvf-edit-li')).forEach(function (li) {
+              queueBlock(li, 28);
+              queueWords(li.querySelector(':scope > span.cvf-editable'));
+            });
+          });
+        }
+
+        if (!els.cvProjectsBlock.classList.contains('hidden')) {
+          queueBlock(els.cvProjectsBlock, 75);
+          Array.from(els.cvPreviewProjects.querySelectorAll('.ats-item')).forEach(function (item) {
+            queueBlock(item.querySelector('.ats-item-head'), 45);
+            Array.from(item.querySelectorAll('.cvf-edit-li')).forEach(function (li) {
+              queueBlock(li, 28);
+              queueWords(li.querySelector(':scope > span.cvf-editable'));
+            });
+          });
+        }
+
+        if (!els.cvEducationBlock.classList.contains('hidden')) {
+          queueBlock(els.cvEducationBlock, 75);
+          Array.from(els.cvPreviewEducation.querySelectorAll('.ats-item')).forEach(function (item) {
+            queueBlock(item, 60);
+          });
+        }
+
+        if (!els.cvLanguagesBlock.classList.contains('hidden')) {
+          queueBlock(els.cvLanguagesBlock, 70);
+        }
+
         if (!els.cvConsentBlock.classList.contains('hidden')) {
-          addTarget(els.cvConsentBlock, els.cvConsentBlock);
+          queueBlock(els.cvConsentBlock, 55);
+          queueWords(els.cvConsentBlock);
         }
 
-        if (targets.length === 0) return;
+        if (wordTargets.length === 0 && revealBlocks.length === 0) return;
 
-        const revealSections = [
-          els.cvSummaryBlock,
-          els.cvSkillsBlock,
-          els.cvExperienceBlock,
-          els.cvProjectsBlock,
-          els.cvEducationBlock,
-          els.cvLanguagesBlock,
-          els.cvConsentBlock
-        ].filter(function (s) { return s && !s.classList.contains('hidden'); });
+        // Calculate uniform silky word cadence (~1.7s–2.6s active writing regardless of CV density)
+        let totalWords = 0;
+        wordTargets.forEach(function (t) { totalWords += t.tokens.length; });
+        const targetWritingMs = Math.max(1550, Math.min(2550, totalWords * 16));
+        const wordStepMs = totalWords > 0 ? Math.max(10, Math.min(22, targetWritingMs / totalWords)) : 14;
 
-        const revealedSet = new Set();
-        revealSections.forEach(function (sec) {
-          sec.classList.remove('cvf-type-section-shown');
-          sec.classList.add('cvf-type-section-pending');
+        // Prepare DOM once before frame 0 (single DocumentFragment per target — zero layout shift)
+        revealBlocks.forEach(function (el) {
+          el.classList.remove('is-on');
+          el.classList.add('cvf-reveal-block');
         });
 
-        let totalChars = 0;
-        targets.forEach(function (t) {
-          t.startOffset = totalChars;
-          totalChars += t.fullText.length;
-          t.endOffset = totalChars;
+        wordTargets.forEach(function (t) {
+          const frag = document.createDocumentFragment();
+          t.tokens.forEach(function (tok) {
+            const sp = document.createElement('span');
+            sp.className = 'cvf-ink-w';
+            sp.textContent = tok;
+            t.spans.push(sp);
+            frag.appendChild(sp);
+          });
           t.el.textContent = '';
+          t.el.appendChild(frag);
         });
 
-        const caret = document.createElement('span');
-        caret.className = 'cvf-type-caret';
-        caret.setAttribute('aria-hidden', 'true');
-
-        // Crisp total duration (1.65s - 2.65s depending on CV density) for silky 60fps writing
-        const durationMs = Math.max(1650, Math.min(2650, Math.round(totalChars * 2.1)));
-        const startedAt = performance.now();
-        let activeIdx = -1;
+        // Build monotonic GPU-only reveal timeline
+        const timeline = [];
+        let cursorMs = 50;
+        plan.forEach(function (step) {
+          if (step.type === 'block') {
+            timeline.push({ at: cursorMs, el: step.el });
+            cursorMs += step.pauseMs;
+          } else {
+            step.target.spans.forEach(function (sp) {
+              timeline.push({ at: cursorMs, el: sp });
+              cursorMs += wordStepMs;
+            });
+            cursorMs += 26;
+          }
+        });
+        const totalDurationMs = cursorMs + 340;
 
         state.cvTyping = true;
-        els.cvA4Sheet.classList.add('cvf-a4-typing');
+        els.cvA4Sheet.classList.add('cvf-a4-typing', 'cvf-a4-reveal-enter');
         els.btnSkipTypewriter.classList.remove('hidden');
         els.cvEditStatus.textContent = 'Składanie CV… (kliknij arkusz, aby pominąć)';
         els.cvEditStatus.className = 'text-xs text-[#B85628] font-medium';
 
-        function revealSection(sec) {
-          if (!sec || revealedSet.has(sec)) return;
-          revealedSet.add(sec);
-          sec.classList.remove('cvf-type-section-pending');
-          sec.classList.add('cvf-type-section-shown');
-        }
+        // Flush initial opacity:0 state once so every CSS transition eases smoothly from frame 1
+        void els.cvA4Sheet.offsetHeight;
 
         function cleanup() {
           if (state.typewriterRafId) {
             cancelAnimationFrame(state.typewriterRafId);
             state.typewriterRafId = null;
           }
-          if (caret.parentNode) caret.parentNode.removeChild(caret);
-          targets.forEach(function (t) {
+          wordTargets.forEach(function (t) {
             t.el.textContent = t.fullText;
           });
-          revealSections.forEach(function (sec) {
-            sec.classList.remove('cvf-type-section-pending', 'cvf-type-section-shown');
+          revealBlocks.forEach(function (el) {
+            el.classList.remove('cvf-reveal-block', 'is-on');
           });
           state.cvTyping = false;
-          els.cvA4Sheet.classList.remove('cvf-a4-typing');
+          els.cvA4Sheet.classList.remove('cvf-a4-typing', 'cvf-a4-reveal-enter');
           els.btnSkipTypewriter.classList.add('hidden');
           updateCvEditToolbar();
         }
 
         state.typewriterCleanup = cleanup;
 
+        let startedAt = 0;
+        let nextIdx = 0;
+
         function tick(now) {
           if (!state.cvTyping) return;
-          const progress = Math.min(1, (now - startedAt) / durationMs);
-          // Smooth slight ease-out so start feels immediate and ending lands gently
-          const eased = 1 - Math.pow(1 - progress, 1.15);
-          const budget = Math.floor(eased * totalChars);
+          if (!startedAt) startedAt = now;
+          const elapsed = now - startedAt;
 
-          let currentTargetIdx = targets.length - 1;
-          for (let i = 0; i < targets.length; i += 1) {
-            const t = targets[i];
-            if (budget >= t.endOffset) {
-              if (t.el.textContent !== t.fullText) {
-                t.el.textContent = t.fullText;
-              }
-              revealSection(t.sectionEl);
-            } else if (budget >= t.startOffset) {
-              currentTargetIdx = i;
-              revealSection(t.sectionEl);
-              const count = Math.max(1, budget - t.startOffset);
-              t.el.textContent = t.fullText.slice(0, count);
-              break;
-            } else {
-              break;
-            }
+          while (nextIdx < timeline.length && timeline[nextIdx].at <= elapsed) {
+            timeline[nextIdx].el.classList.add('is-on');
+            nextIdx += 1;
           }
 
-          if (currentTargetIdx !== activeIdx) {
-            activeIdx = currentTargetIdx;
-            const targetEl = targets[activeIdx].el;
-            if (targetEl.parentNode) {
-              targetEl.after(caret);
-            }
-          }
-
-          if (progress >= 1) {
-            // Reveal trailing static sections (Education, Languages) cleanly before unlocking
-            revealSections.forEach(revealSection);
+          if (elapsed >= totalDurationMs) {
             state.typewriterCleanup = null;
             cleanup();
             return;
@@ -3826,7 +3881,10 @@
           state.typewriterRafId = requestAnimationFrame(tick);
         }
 
-        state.typewriterRafId = requestAnimationFrame(tick);
+        state.typewriterRafId = requestAnimationFrame(function () {
+          if (!state.cvTyping) return;
+          state.typewriterRafId = requestAnimationFrame(tick);
+        });
       }
 
       function resetToStart() {
