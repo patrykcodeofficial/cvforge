@@ -487,14 +487,27 @@ async def match_job_offers(
             has_more = (request.offset + len(page_items)) < capped_total
             if page_items:
                 page_ids = [item.offer.id for item in page_items]
-                desc_stmt = select(JobOfferModel.id, JobOfferModel.description).where(
-                    JobOfferModel.id.in_(page_ids)
-                )
+                desc_stmt = select(
+                    JobOfferModel.id,
+                    JobOfferModel.description,
+                    JobOfferModel.apply_url,
+                    JobOfferModel.source,
+                ).where(JobOfferModel.id.in_(page_ids))
                 desc_rows = (await session.execute(desc_stmt)).all()
-                desc_by_id = {int(row[0]): str(row[1] or "") for row in desc_rows}
+                meta_by_id = {
+                    int(row[0]): (
+                        str(row[1] or ""),
+                        row[2] if len(row) > 2 else None,
+                        row[3] if len(row) > 3 else None,
+                    )
+                    for row in desc_rows
+                }
                 for item in page_items:
-                    if item.offer.id in desc_by_id:
-                        item.offer.description = desc_by_id[item.offer.id]
+                    if item.offer.id in meta_by_id:
+                        desc, apply_url, source = meta_by_id[item.offer.id]
+                        item.offer.description = desc
+                        item.offer.apply_url = apply_url
+                        item.offer.source = source
             return OfferMatchResponse(
                 total_offers=cached_total_offers,
                 offset=request.offset,
@@ -754,17 +767,30 @@ async def match_job_offers(
     ]
     has_more = (request.offset + len(page_items)) < capped_total
 
-    # Stage 2b (PostgreSQL): Hydrate full descriptions ONLY for the <=10 returned page items
+    # Stage 2b (PostgreSQL): Hydrate full descriptions + apply/source metadata ONLY for <=10 page items
     if dialect_name == "postgresql" and page_items:
         page_ids = [item.offer.id for item in page_items]
-        desc_stmt = select(JobOfferModel.id, JobOfferModel.description).where(
-            JobOfferModel.id.in_(page_ids)
-        )
+        desc_stmt = select(
+            JobOfferModel.id,
+            JobOfferModel.description,
+            JobOfferModel.apply_url,
+            JobOfferModel.source,
+        ).where(JobOfferModel.id.in_(page_ids))
         desc_rows = (await session.execute(desc_stmt)).all()
-        desc_by_id = {int(row[0]): str(row[1] or "") for row in desc_rows}
+        meta_by_id = {
+            int(row[0]): (
+                str(row[1] or ""),
+                row[2] if len(row) > 2 else None,
+                row[3] if len(row) > 3 else None,
+            )
+            for row in desc_rows
+        }
         for item in page_items:
-            if item.offer.id in desc_by_id:
-                item.offer.description = desc_by_id[item.offer.id]
+            if item.offer.id in meta_by_id:
+                desc, apply_url, source = meta_by_id[item.offer.id]
+                item.offer.description = desc
+                item.offer.apply_url = apply_url
+                item.offer.source = source
 
     return OfferMatchResponse(
         total_offers=total_offers,

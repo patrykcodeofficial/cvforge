@@ -11,6 +11,7 @@ from app.schemas.profile import (
     EducationEntry,
     ExperienceEntry,
     LanguageEntry,
+    LinkEntry,
     ProjectEntry,
 )
 from app.services.skills import SKILL_CATALOG, contains_term, is_jest_tech_mention, skill_key
@@ -55,6 +56,73 @@ META_SKILL_GROUP_PHRASES: tuple[str, ...] = (
     "for this role",
 )
 
+META_PROSE_PHRASES: tuple[str, ...] = (
+    "dopasowane do oferty",
+    "dopasowałem pod ofertę",
+    "dopasowałam pod ofertę",
+    "uporządkowałem pod kątem",
+    "uporządkowałam pod kątem",
+    "pod wymagania stanowiska",
+    "aplikuję na stanowisko",
+    "tailored to this role",
+    "tailored for this offer",
+    "prioritized for this job",
+)
+
+# Common Polish inflected forms of catalog technologies (catches hallucinations like "w Dockerze", "w Javie")
+_POLISH_TECH_INFLECTIONS: tuple[tuple[str, str], ...] = (
+    ("docker", "dockerze"),
+    ("docker", "dockera"),
+    ("docker", "dockerem"),
+    ("kubernetes", "kubernetesie"),
+    ("kubernetes", "kubernetesa"),
+    ("kubernetes", "kubernetesem"),
+    ("java", "javie"),
+    ("java", "javy"),
+    ("java", "javą"),
+    ("java", "jawie"),
+    ("python", "pythonie"),
+    ("python", "pythona"),
+    ("python", "pythonem"),
+    ("postgresql", "postgresie"),
+    ("postgresql", "postgresa"),
+    ("postgresql", "postgresqla"),
+    ("postgresql", "postgresqlu"),
+    ("kafka", "kafce"),
+    ("kafka", "kafki"),
+    ("kafka", "kafką"),
+    ("redis", "redisie"),
+    ("redis", "redisa"),
+    ("terraform", "terraformie"),
+    ("terraform", "terraforma"),
+    ("angular", "angularze"),
+    ("angular", "angulara"),
+    ("react", "reakcie"),
+    ("react", "reactcie"),
+    ("react", "reacta"),
+    ("typescript", "typescripcie"),
+    ("typescript", "typescriptcie"),
+    ("typescript", "typescripta"),
+    ("javascript", "javascripcie"),
+    ("javascript", "javascriptcie"),
+    ("javascript", "javascripta"),
+    ("linux", "linuksie"),
+    ("linux", "linuxie"),
+    ("linux", "linuxa"),
+    ("azure", "azurze"),
+    ("kotlin", "kotlinie"),
+    ("kotlin", "kotlina"),
+    ("rust", "ruście"),
+    ("rust", "rustcie"),
+    ("django", "djangiem"),
+    ("flask", "flasku"),
+    ("flask", "flaska"),
+    ("graphql", "graphqla"),
+    ("graphql", "graphqlu"),
+    ("mongodb", "mongo"),
+)
+
+_CEFR_RE = re.compile(r"\b[ABC][12]\b", re.IGNORECASE)
 _NUMBER_RE = re.compile(r"[0-9]+")
 
 
@@ -85,10 +153,17 @@ def _extract_catalog_skills_in_text(text: str) -> set[str]:
             elif contains_term(text, alias):
                 found.add(skill_key(entry.canonical))
                 break
+    for canonical, inflected in _POLISH_TECH_INFLECTIONS:
+        if contains_term(text, inflected):
+            found.add(skill_key(canonical))
     return found
 
 
-def _collect_substantive_profile_strings(profile: CandidateProfile) -> list[str]:
+def _collect_substantive_profile_strings(
+    profile: CandidateProfile,
+    *,
+    include_dates_and_cefr: bool = True,
+) -> list[str]:
     """Collect profile strings relevant for numeric/tech evidence (excluding phone/email/filename)."""
     parts: list[str] = [profile.role, profile.summary, *profile.skills]
     for exp in profile.experience:
@@ -97,9 +172,7 @@ def _collect_substantive_profile_strings(profile: CandidateProfile) -> list[str]
                 exp.role,
                 exp.company,
                 exp.location or "",
-                exp.start,
-                exp.end or "",
-                exp.dates_display or "",
+                *([exp.start, exp.end or "", exp.dates_display or ""] if include_dates_and_cefr else []),
                 *exp.highlights,
                 *exp.highlights_en,
             ]
@@ -110,7 +183,7 @@ def _collect_substantive_profile_strings(profile: CandidateProfile) -> list[str]
                 proj.name,
                 proj.description,
                 proj.description_en or "",
-                proj.dates or "",
+                *([proj.dates or ""] if include_dates_and_cefr else []),
                 *proj.highlights,
                 *proj.highlights_en,
             ]
@@ -124,13 +197,13 @@ def _collect_substantive_profile_strings(profile: CandidateProfile) -> list[str]
                 edu.degree_en or "",
                 edu.field or "",
                 edu.field_en or "",
-                edu.start,
-                edu.end or "",
-                edu.dates_display or "",
+                *([edu.start, edu.end or "", edu.dates_display or ""] if include_dates_and_cefr else []),
             ]
         )
     for lang in profile.languages:
-        parts.extend([lang.name, lang.level, lang.name_en or "", lang.level_en or ""])
+        level_pl = lang.level if include_dates_and_cefr else _CEFR_RE.sub("", lang.level)
+        level_en = (lang.level_en or "") if include_dates_and_cefr else _CEFR_RE.sub("", lang.level_en or "")
+        parts.extend([lang.name, level_pl, lang.name_en or "", level_en])
     return [p for p in parts if p]
 
 
@@ -247,6 +320,29 @@ def validate_tailored_cv(
             f"languages: {len(draft.languages)} entries, profile has {len(profile.languages)}"
         )
 
+    if len(draft.headline) > 240:
+        problems.append(f"headline: {len(draft.headline)} chars, allowed at most 240")
+    if len(draft.summary) > 3000:
+        problems.append(f"summary: {len(draft.summary)} chars, allowed at most 3000")
+    if len(draft.skills) > 12:
+        problems.append(f"skills: {len(draft.skills)} groups, allowed at most 12")
+    if draft.consent and len(draft.consent) > 600:
+        problems.append(f"consent: {len(draft.consent)} chars, allowed at most 600")
+    if draft.languages:
+        for idx, lg in enumerate(draft.languages):
+            if len(lg.name) > 64 or len(lg.level) > 64:
+                problems.append(f"languages {idx + 1}: name and level must be at most 64 chars")
+    for exp_item in draft.experience:
+        for h in exp_item.highlights:
+            if len(h) > 400:
+                problems.append(f'experience "{exp_item.id}": highlight exceeds 400 chars ({len(h)})')
+    for proj_item in draft.projects:
+        if proj_item.description and len(proj_item.description) > 300:
+            problems.append(f'projects "{proj_item.id}": description exceeds 300 chars')
+        for h in proj_item.highlights:
+            if len(h) > 400:
+                problems.append(f'projects "{proj_item.id}": highlight exceeds 400 chars ({len(h)})')
+
     # 4. Summary length, generic buzzwords, invented numbers, and invented technologies
     summary_words = [w for w in draft.summary.split() if w]
     if len(summary_words) > MAX_SUMMARY_WORDS:
@@ -254,9 +350,14 @@ def validate_tailored_cv(
             f"summary: {len(summary_words)} words, allowed at most {MAX_SUMMARY_WORDS}"
         )
 
-    profile_substantive = _collect_substantive_profile_strings(profile)
+    profile_substantive = _collect_substantive_profile_strings(profile, include_dates_and_cefr=True)
     profile_joined = " ".join(profile_substantive)
-    known_numbers = set(_NUMBER_RE.findall(profile_joined))
+    profile_metric_strings = _collect_substantive_profile_strings(profile, include_dates_and_cefr=False)
+    known_numbers = set(_NUMBER_RE.findall(" ".join(profile_metric_strings)))
+    # Also allow explicit 4-digit years from profile dates (e.g. 2023) without leaking month/CEFR digits like 2 or 10
+    for token in _NUMBER_RE.findall(profile_joined):
+        if len(token) == 4 and token.startswith(("19", "20")):
+            known_numbers.add(token)
     allowed_tech_keys = known_skills | _extract_catalog_skills_in_text(profile_joined)
 
     # Exempt verbatim candidate-authored bullets from GENERIC_PHRASES rejection
@@ -319,7 +420,14 @@ def validate_tailored_cv(
                     problems.append(
                         f'{where}: "{phrase}" sounds like generic AI filler; state concrete work instead'
                     )
-        for num in _NUMBER_RE.findall(text):
+        if where in ("headline", "summary"):
+            for meta in META_PROSE_PHRASES:
+                if meta in lower:
+                    problems.append(
+                        f'{where}: "{meta}" sounds like meta-commentary about tailoring; state real work directly'
+                    )
+        num_text = _CEFR_RE.sub("", text) if where.startswith("languages ") else text
+        for num in _NUMBER_RE.findall(num_text):
             if num not in known_numbers:
                 problems.append(
                     f'{where}: number "{num}" is not in the candidate profile; never invent metrics'
@@ -362,7 +470,12 @@ def _sort_newest_first(items: list[Any]) -> list[Any]:
     return [item for _, item in indexed]
 
 
-def apply_tailored_cv(profile: CandidateProfile, draft: TailoredCvDraft) -> CvContent:
+def apply_tailored_cv(
+    profile: CandidateProfile,
+    draft: TailoredCvDraft,
+    *,
+    clamp_highlights: bool = True,
+) -> CvContent:
     """Materialize a verified `TailoredCvDraft` against the canonical `CandidateProfile`.
 
     Always preserves canonical names, companies, dates, links, and profile skill spellings.
@@ -377,12 +490,16 @@ def apply_tailored_cv(profile: CandidateProfile, draft: TailoredCvDraft) -> CvCo
         if draft.language == "en" and profile.location_en
         else profile.location
     )
-    links = [{"label": lnk.label, "url": lnk.url} for lnk in profile.links if lnk.url.strip()]
+    links = [
+        LinkEntry(label=lnk.label[:60], url=lnk.url.strip()[:300])
+        for lnk in profile.links
+        if lnk.url.strip()
+    ][:10]
 
     # Map skills with canonical profile spelling, strictly stripping any unowned/duplicate skills
     skills: list[SkillGroup] = []
     seen_skill_keys: set[str] = set()
-    for group in draft.skills:
+    for group in draft.skills[:12]:
         clean_group_skills: list[str] = []
         for s in group.skills:
             k = skill_key(s)
@@ -391,28 +508,35 @@ def apply_tailored_cv(profile: CandidateProfile, draft: TailoredCvDraft) -> CvCo
             if k not in spelling:
                 continue
             seen_skill_keys.add(k)
-            clean_group_skills.append(spelling.get(k, s))
+            clean_group_skills.append(spelling.get(k, s)[:64])
         if clean_group_skills:
-            skills.append(SkillGroup(name=group.name, skills=clean_group_skills))
+            skills.append(SkillGroup(name=(group.name.strip() or "Technologie")[:120], skills=clean_group_skills[:60]))
 
     # Materialize experience newest-first (preserve every canonical job even if draft omitted it)
     materialized_exp: list[ExperienceEntry] = []
-    for orig in profile.experience:
+    for orig in profile.experience[:25]:
         chosen = chosen_exp.get(orig.id)
         if chosen is None:
-            fallback_hl = list(
-                orig.highlights_en
-                if (draft.language == "en" and orig.highlights_en)
-                else orig.highlights
-            )
+            fallback_hl = [
+                h[:400]
+                for h in (
+                    orig.highlights_en
+                    if (draft.language == "en" and orig.highlights_en)
+                    else orig.highlights
+                )
+            ][:15]
             materialized_exp.append(orig.model_copy(update={"highlights": fallback_hl}))
             continue
-        clean_hl = [h.strip() for h in chosen.highlights if h.strip()]
+        clean_hl = [
+            (h.strip()[:400] if clamp_highlights else h.strip())
+            for h in chosen.highlights
+            if h.strip()
+        ][:15]
         materialized_exp.append(
             orig.model_copy(
                 update={
                     "highlights": clean_hl,
-                    "location": chosen.location if (chosen.location and orig.location) else orig.location,
+                    "location": chosen.location[:120] if (chosen.location and orig.location) else orig.location,
                 }
             )
         )
@@ -422,6 +546,8 @@ def apply_tailored_cv(profile: CandidateProfile, draft: TailoredCvDraft) -> CvCo
     materialized_projects: list[ProjectEntry] = []
     seen_proj_ids: set[str] = set()
     for p_item in draft.projects:
+        if len(materialized_projects) >= 20:
+            break
         if p_item.id in seen_proj_ids:
             continue
         orig_p = proj_by_id.get(p_item.id)
@@ -438,33 +564,41 @@ def apply_tailored_cv(profile: CandidateProfile, draft: TailoredCvDraft) -> CvCo
         materialized_projects.append(
             orig_p.model_copy(
                 update={
-                    "description": desc,
-                    "highlights": [h.strip() for h in p_item.highlights if h.strip()],
+                    "description": (desc or "").strip().rstrip(".")[:300],
+                    "highlights": [
+                        (h.strip()[:400] if clamp_highlights else h.strip())
+                        for h in p_item.highlights
+                        if h.strip()
+                    ][:15],
                 }
             )
         )
 
     # Materialize education
     materialized_edu: list[EducationEntry] = []
-    for idx, orig_ed in enumerate(profile.education):
+    for idx, orig_ed in enumerate(profile.education[:10]):
         tr = draft.education[idx] if draft.education and idx < len(draft.education) else None
         if tr:
-            inst = tr.institution or (
-                orig_ed.institution_en
-                if draft.language == "en" and orig_ed.institution_en
-                else orig_ed.institution
-            )
+            inst = (
+                tr.institution
+                or (
+                    orig_ed.institution_en
+                    if draft.language == "en" and orig_ed.institution_en
+                    else orig_ed.institution
+                )
+            )[:200]
             fallback_field = (
                 orig_ed.field_en or orig_ed.field
                 if draft.language == "en"
                 else orig_ed.field
             )
+            field_val = tr.field if (tr.field is not None and orig_ed.field) else fallback_field
             materialized_edu.append(
                 orig_ed.model_copy(
                     update={
                         "institution": inst,
-                        "degree": tr.degree,
-                        "field": tr.field if (tr.field is not None and orig_ed.field) else fallback_field,
+                        "degree": tr.degree[:120],
+                        "field": field_val[:160] if field_val else None,
                     }
                 )
             )
@@ -472,9 +606,11 @@ def apply_tailored_cv(profile: CandidateProfile, draft: TailoredCvDraft) -> CvCo
             materialized_edu.append(
                 orig_ed.model_copy(
                     update={
-                        "institution": orig_ed.institution_en or orig_ed.institution,
-                        "degree": orig_ed.degree_en or orig_ed.degree,
-                        "field": orig_ed.field_en or orig_ed.field,
+                        "institution": (orig_ed.institution_en or orig_ed.institution)[:200],
+                        "degree": (orig_ed.degree_en or orig_ed.degree)[:120],
+                        "field": (orig_ed.field_en or orig_ed.field)[:160]
+                        if (orig_ed.field_en or orig_ed.field)
+                        else None,
                     }
                 )
             )
@@ -484,35 +620,35 @@ def apply_tailored_cv(profile: CandidateProfile, draft: TailoredCvDraft) -> CvCo
 
     # Materialize languages
     materialized_langs: list[LanguageEntry] = []
-    for idx, orig_lang in enumerate(profile.languages):
+    for idx, orig_lang in enumerate(profile.languages[:10]):
         tr_l = draft.languages[idx] if draft.languages and idx < len(draft.languages) else None
         if tr_l:
-            materialized_langs.append(LanguageEntry(name=tr_l.name, level=tr_l.level))
+            materialized_langs.append(LanguageEntry(name=tr_l.name[:64], level=tr_l.level[:64]))
         elif draft.language == "en":
             materialized_langs.append(
                 LanguageEntry(
-                    name=orig_lang.name_en or orig_lang.name,
-                    level=orig_lang.level_en or orig_lang.level,
+                    name=(orig_lang.name_en or orig_lang.name)[:64],
+                    level=(orig_lang.level_en or orig_lang.level)[:64],
                 )
             )
         else:
-            materialized_langs.append(LanguageEntry(name=orig_lang.name, level=orig_lang.level))
+            materialized_langs.append(LanguageEntry(name=orig_lang.name[:64], level=orig_lang.level[:64]))
 
     return CvContent(
         language=draft.language,
         basics=CvBasics(
-            name=profile.name,
-            email=email,
-            phone=profile.phone,
-            location=location,
+            name=profile.name[:160],
+            email=email[:160],
+            phone=profile.phone[:40] if profile.phone else None,
+            location=location[:120] if location else None,
             links=links,
         ),
-        headline=draft.headline,
-        summary=draft.summary,
-        skills=skills,
-        experience=materialized_exp,
-        projects=materialized_projects,
-        education=materialized_edu,
-        languages=materialized_langs,
-        consent=draft.consent,
+        headline=draft.headline.strip()[:240],
+        summary=draft.summary.strip()[:3000],
+        skills=skills[:12],
+        experience=materialized_exp[:25],
+        projects=materialized_projects[:20],
+        education=materialized_edu[:10],
+        languages=materialized_langs[:10],
+        consent=draft.consent.strip()[:600] if draft.consent and draft.consent.strip() else None,
     )

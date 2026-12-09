@@ -31,8 +31,14 @@ from app.services.skills import SKILL_CATALOG, contains_term, skill_key
 logger = logging.getLogger(__name__)
 
 _MODEL_COOLDOWN_SECONDS = 60.0
+_SHARED_MODEL_COOLDOWN: dict[tuple[str, str], float] = {}
 _THINK_TAG_RE = re.compile(r"<think>[\s\S]*?</think>", flags=re.IGNORECASE)
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", flags=re.IGNORECASE)
+
+
+def clear_llm_cooldowns() -> None:
+    """Clear shared in-memory model rate-limit cooldowns (used in tests)."""
+    _SHARED_MODEL_COOLDOWN.clear()
 
 
 class LlmRateLimitError(RuntimeError):
@@ -67,36 +73,60 @@ def _is_rate_limit_exception(exc: Exception) -> bool:
 def _extract_json_object(raw_text: str) -> str:
     """Extract a balanced JSON object from raw LLM output (stripping <think> blocks and markdown fences)."""
     cleaned = _THINK_TAG_RE.sub("", raw_text or "").strip()
+    # Handle prefilled-<think> models that emit only a closing </think> tag before JSON
+    close_think_idx = cleaned.lower().rfind("</think>")
+    if close_think_idx != -1:
+        cleaned = cleaned[close_think_idx + len("</think>") :].strip()
+
     fence = _CODE_FENCE_RE.search(cleaned)
     if fence:
         cleaned = fence.group(1).strip()
 
-    start = cleaned.find("{")
-    if start == -1:
-        return cleaned
+    first_candidate: str | None = None
+    search_from = 0
+    while True:
+        start = cleaned.find("{", search_from)
+        if start == -1:
+            break
+        depth = 0
+        in_string = False
+        escaped = False
+        end_idx = -1
+        for idx in range(start, len(cleaned)):
+            ch = cleaned[idx]
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+                continue
+            if ch == '"':
+                in_string = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end_idx = idx
+                    break
+        if end_idx == -1:
+            if first_candidate is None:
+                first_candidate = cleaned[start:]
+            break
+        candidate = cleaned[start : end_idx + 1]
+        if first_candidate is None:
+            first_candidate = candidate
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                return candidate
+        except json.JSONDecodeError:
+            pass
+        search_from = start + 1
 
-    depth = 0
-    in_string = False
-    escaped = False
-    for idx in range(start, len(cleaned)):
-        ch = cleaned[idx]
-        if in_string:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_string = False
-            continue
-        if ch == '"':
-            in_string = True
-        elif ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return cleaned[start : idx + 1]
-    return cleaned[start:]
+    return first_candidate if first_candidate is not None else cleaned
 
 
 @dataclass
@@ -256,7 +286,7 @@ def build_cv_prompt(
     else:
         style_block = (
             "EDITORIAL STYLE (ENGLISH — HIGHEST PRIORITY FOR QUALITY):\n"
-            "- Write `summary` in crisp, natural 1st-person active voice (e.g., 'I build full-stack web applications with Python, FastAPI, and React...').\n"
+            "- Write `summary` in crisp, natural 1st-person active voice (e.g., 'I build full-stack web applications with Python, FastAPI, and React...'). Avoid awkward short filler sentences like 'I use Git for workflow.' — weave tooling naturally into substantive sentences.\n"
             "- Start EVERY highlight in `experience` and `projects` with a concrete past-tense active verb ('Built...', 'Designed...', 'Integrated...', 'Optimized...'), avoiding passive or nominal phrasing.\n"
             "- NEVER write meta-commentary about tailoring ('prioritized for this job posting', 'tailored for the Senior role'). Write directly about the candidate's real engineering work.\n"
             "- TAILOR ACTIVELY: Reframe each verified highlight to lead with the angle and impact most relevant to `job_offer` without inventing any facts.\n"
@@ -330,9 +360,10 @@ class LocalTemplateLlmProvider:
 
         candidate_role = profile.role.strip() or ("Software Developer" if is_en else "Specjalista IT")
         top_matched = evidence.matched_skills[:3]
+        new_headline_skills = [s for s in top_matched if not contains_term(candidate_role, s)]
         headline = (
-            f"{candidate_role} · {', '.join(top_matched)}"
-            if top_matched
+            f"{candidate_role} · {', '.join(new_headline_skills)}"
+            if new_headline_skills
             else candidate_role
         )
 
@@ -342,9 +373,10 @@ class LocalTemplateLlmProvider:
             else (", ".join(profile.skills[:3]) if profile.skills else ("software engineering" if is_en else "tworzeniu oprogramowania"))
         )
 
+        article = "an" if candidate_role[:1].lower() in ("a", "e", "i", "o", "u") else "a"
         if is_en:
             if extra_compact:
-                summary = f"I work as a {candidate_role}, building reliable software with {stack_phrase}."
+                summary = f"I work as {article} {candidate_role}, building reliable software with {stack_phrase}."
             else:
                 sec = (
                     f" I also work with {', '.join(evidence.secondary_skills[:3])} across production and side projects."
@@ -352,7 +384,7 @@ class LocalTemplateLlmProvider:
                     else " I focus on clean architecture, maintainable code, and measurable product delivery."
                 )
                 summary = (
-                    f"I work as a {candidate_role} with hands-on experience building applications in {stack_phrase}.{sec}"
+                    f"I work as {article} {candidate_role} with hands-on experience building applications in {stack_phrase}.{sec}"
                 )
         else:
             if extra_compact:
@@ -565,6 +597,8 @@ class OpenAICompatibleLlmProvider:
 
         async with httpx.AsyncClient(timeout=httpx.Timeout(self._timeout_seconds, connect=10.0)) as client:
             resp = await client.post(url, headers=headers, json=payload)
+            tried_add_reasoning_format = False
+            swapped_token_field = False
             for _ in range(4):
                 if resp.status_code == 413:
                     # Groq enforces TPM as a per-request cap (prompt + max_completion_tokens <= TPM).
@@ -592,8 +626,9 @@ class OpenAICompatibleLlmProvider:
                     if "reasoning_format" in payload:
                         payload = {k: v for k, v in payload.items() if k != "reasoning_format"}
                         mutated = True
-                    elif self._reasoning_effort != "none":
+                    elif self._reasoning_effort != "none" and not tried_add_reasoning_format:
                         payload = {**payload, "reasoning_format": "parsed"}
+                        tried_add_reasoning_format = True
                         mutated = True
                 if "response_format" in payload and (
                     "response_format" in err_lower or "json_validate_failed" in err_lower
@@ -607,18 +642,21 @@ class OpenAICompatibleLlmProvider:
                 ):
                     payload = {k: v for k, v in payload.items() if k != "reasoning_effort"}
                     mutated = True
-                if "max_tokens" in payload and "max_completion_tokens" in err_lower:
-                    payload = {
-                        ("max_completion_tokens" if k == "max_tokens" else k): v
-                        for k, v in payload.items()
-                    }
-                    mutated = True
-                if "max_completion_tokens" in payload and "max_tokens" in err_lower and "max_completion_tokens" in err_lower:
-                    payload = {
-                        ("max_tokens" if k == "max_completion_tokens" else k): v
-                        for k, v in payload.items()
-                    }
-                    mutated = True
+                if not swapped_token_field:
+                    if "max_tokens" in payload and "max_completion_tokens" in err_lower:
+                        payload = {
+                            ("max_completion_tokens" if k == "max_tokens" else k): v
+                            for k, v in payload.items()
+                        }
+                        swapped_token_field = True
+                        mutated = True
+                    elif "max_completion_tokens" in payload and "max_tokens" in err_lower:
+                        payload = {
+                            ("max_tokens" if k == "max_completion_tokens" else k): v
+                            for k, v in payload.items()
+                        }
+                        swapped_token_field = True
+                        mutated = True
                 if not mutated:
                     break
                 resp = await client.post(url, headers=headers, json=payload)
@@ -686,8 +724,16 @@ class OpenAICompatibleLlmProvider:
         min_retry_after: int | None = None
         last_error = ""
 
-        # Prefer models not currently in 429 cooldown; if all are in cooldown, try them anyway
-        ordered = [m for m in self._models if self._cooldown_until.get(m, 0.0) <= now]
+        # Prefer models not currently in 429 cooldown (shared across requests); if all are in cooldown, try them anyway
+        ordered = [
+            m
+            for m in self._models
+            if max(
+                self._cooldown_until.get(m, 0.0),
+                _SHARED_MODEL_COOLDOWN.get((self._provider_label, m), 0.0),
+            )
+            <= now
+        ]
         if not ordered:
             ordered = list(self._models)
 
@@ -697,6 +743,7 @@ class OpenAICompatibleLlmProvider:
                 if draft is not None:
                     self._last_provider = f"{self._provider_label}:{model_name}"
                     self._cooldown_until.pop(model_name, None)
+                    _SHARED_MODEL_COOLDOWN.pop((self._provider_label, model_name), None)
                     return draft
                 last_error = f"{model_name} returned empty payload"
                 logger.warning("%s model %s returned empty payload; trying next fallback.", self._provider_label, model_name)
@@ -705,8 +752,11 @@ class OpenAICompatibleLlmProvider:
                 last_error = f"{type(exc).__name__}: {safe_msg}"
                 if _is_rate_limit_exception(exc):
                     saw_rate_limit = True
-                    self._cooldown_until[model_name] = time.monotonic() + _MODEL_COOLDOWN_SECONDS
                     ra = getattr(exc, "retry_after", None)
+                    cooldown_sec = min(_MODEL_COOLDOWN_SECONDS, max(5.0, float(ra))) if isinstance(ra, int) else _MODEL_COOLDOWN_SECONDS
+                    until = time.monotonic() + cooldown_sec
+                    self._cooldown_until[model_name] = until
+                    _SHARED_MODEL_COOLDOWN[(self._provider_label, model_name)] = until
                     if isinstance(ra, int) and (min_retry_after is None or ra < min_retry_after):
                         min_retry_after = ra
                 logger.warning(
@@ -807,7 +857,15 @@ class GeminiLlmProvider:
         saw_rate_limit = False
         last_error = ""
 
-        ordered = [m for m in self._models if self._cooldown_until.get(m, 0.0) <= now]
+        ordered = [
+            m
+            for m in self._models
+            if max(
+                self._cooldown_until.get(m, 0.0),
+                _SHARED_MODEL_COOLDOWN.get(("gemini", m), 0.0),
+            )
+            <= now
+        ]
         if not ordered:
             ordered = list(self._models)
 
@@ -817,6 +875,7 @@ class GeminiLlmProvider:
                 if draft is not None:
                     self._last_provider = f"gemini:{model_name}"
                     self._cooldown_until.pop(model_name, None)
+                    _SHARED_MODEL_COOLDOWN.pop(("gemini", model_name), None)
                     return draft
                 last_error = f"{model_name} returned empty payload"
                 logger.warning("Gemini model %s returned empty payload; trying next fallback.", model_name)
@@ -825,7 +884,9 @@ class GeminiLlmProvider:
                 last_error = f"{type(exc).__name__}: {safe_msg}"
                 if _is_rate_limit_exception(exc):
                     saw_rate_limit = True
-                    self._cooldown_until[model_name] = time.monotonic() + _MODEL_COOLDOWN_SECONDS
+                    until = time.monotonic() + _MODEL_COOLDOWN_SECONDS
+                    self._cooldown_until[model_name] = until
+                    _SHARED_MODEL_COOLDOWN[("gemini", model_name)] = until
                 logger.warning(
                     "Gemini model %s failed (%s); falling back to next model.",
                     model_name,

@@ -32,7 +32,7 @@ def _extract_title_and_company(raw_text: str, title_hint: str, company_hint: str
 
     is_url_only = bool(re.match(r"^https?://\S+$", trimmed, flags=re.IGNORECASE))
     if is_url_only:
-        inferred = "Python AI Engineer" if re.search(r"python|ai|mcp|llm|data", trimmed, re.I) else "Frontend Developer"
+        inferred = "Python AI Engineer" if re.search(r"python|ai|mcp|llm|data", trimmed, re.I) else "Software Engineer"
         return inferred, company
 
     first_line = trimmed.splitlines()[0].strip()
@@ -64,10 +64,11 @@ def make_parse_offer_node():
             state.get("offer_company_hint", ""),
         )
 
-        # Combine hinted DB keywords with extracted skills from raw text
+        # Combine hinted DB keywords with extracted skills from offer title + raw text
         required_skills: list[str] = []
         seen_keys: set[str] = set()
-        for kw in hint_keywords + extract_skills_from_text(analysis_text, extra_candidates=profile.skills):
+        skill_source = f"{title}\n{analysis_text}" if title else analysis_text
+        for kw in hint_keywords + extract_skills_from_text(skill_source, extra_candidates=profile.skills):
             k = skill_key(kw)
             if k and k not in seen_keys:
                 seen_keys.add(k)
@@ -241,9 +242,10 @@ def make_verify_and_fit_node():
         attempt = int(state.get("attempt", 1))
         active_provider = str(state.get("provider", "local"))
 
+        max_attempts = int(state.get("max_attempts", 3))
         expected_lang = state["parsed_offer"].language
         violations = validate_tailored_cv(profile, draft, expected_language=expected_lang)
-        materialized = apply_tailored_cv(profile, draft)
+        materialized = apply_tailored_cv(profile, draft, clamp_highlights=(attempt >= max_attempts))
         rendered_html = render_cv_html(materialized)
         fit = await check_one_page_fit_async(materialized, rendered_html)
 

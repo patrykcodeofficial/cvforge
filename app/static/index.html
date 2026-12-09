@@ -892,6 +892,7 @@
       #resultSplitGrid { display: block !important; }
       #resultOfferColumn { display: none !important; }
       #resultCvColumn { display: block !important; }
+      .cvf-ink-atom, .cvf-ink-w { opacity: 1 !important; color: inherit !important; transition: none !important; }
       .cvf-editable { background: transparent !important; box-shadow: none !important; outline: none !important; }
       .cvf-editable:empty::before { content: none !important; }
       .cvf-edit-li, .cvf-edit-skill-row { padding-right: 0 !important; }
@@ -903,7 +904,24 @@
         margin: 0 !important;
         max-width: none !important;
         min-height: auto !important;
+        font-family: 'Segoe UI', system-ui, -apple-system, Arial, sans-serif !important;
+        font-size: 10pt !important;
+        line-height: 1.4 !important;
+        color: #111111 !important;
       }
+      .cvf-a4-sheet h1 { font-size: 18pt !important; }
+      .cvf-a4-sheet .ats-headline { font-size: 10.5pt !important; margin-top: 2pt !important; }
+      .cvf-a4-sheet .ats-contact { font-size: 9pt !important; margin-top: 4pt !important; }
+      .cvf-a4-sheet h2 {
+        font-size: 10pt !important;
+        margin-top: 10pt !important;
+        margin-bottom: 4pt !important;
+        padding-bottom: 2pt !important;
+      }
+      .cvf-a4-sheet .ats-item + .ats-item { margin-top: 6pt !important; }
+      .cvf-a4-sheet .ats-when { font-size: 9pt !important; }
+      .cvf-a4-sheet .ats-consent { font-size: 8pt !important; margin-top: 10pt !important; }
+      .cvf-a4-sheet section.cvf-print-empty { display: none !important; }
     }
   </style>
 </head>
@@ -2118,7 +2136,12 @@
 
       function serializeProfileToText(profile) {
         const parts = [];
+        if (profile.summary && profile.summary.trim()) {
+          parts.push('Podsumowanie:');
+          parts.push(profile.summary.trim());
+        }
         if (profile.experience && profile.experience.length) {
+          if (parts.length) parts.push('');
           parts.push('Doświadczenie:');
           profile.experience.forEach(function (item) {
             const details = [item.company, item.location].filter(Boolean).join(', ');
@@ -3191,6 +3214,7 @@
         // Skills (editable group name + comma-separated skills)
         if (!Array.isArray(cv.skills)) cv.skills = [];
         els.cvSkillsBlock.classList.remove('hidden');
+        els.cvSkillsBlock.classList.toggle('cvf-print-empty', cv.skills.length === 0);
         els.cvPreviewSkills.innerHTML = '';
         cv.skills.forEach(function (group, gIdx) {
           const p = document.createElement('p');
@@ -3260,7 +3284,16 @@
             secondaryParts: secondaryParts,
             note: formatDateRange(job, isEn),
             notePlaceholder: isEn ? 'Dates' : 'Daty',
-            onNoteChange: function (val) { job.dates_display = val || null; },
+            onNoteChange: function (val) {
+              const cleaned = (val || '').trim();
+              if (!cleaned) {
+                job.dates_display = null;
+                job.start = '';
+                job.end = null;
+              } else {
+                job.dates_display = cleaned;
+              }
+            },
             allowBullets: true,
             sectionName: 'experience',
             itemIdx: eIdx,
@@ -3312,7 +3345,7 @@
               if (!cleaned) {
                 proj.url = null;
                 proj.dates = null;
-              } else if (hadUrl || /^(?:https?:\/\/|[a-z0-9-]+\.[a-z]{2,}\/)/i.test(cleaned)) {
+              } else if (/^(?:https?:\/\/|[a-z0-9-]+\.[a-z]{2,}(?:\/|$))/i.test(cleaned)) {
                 proj.url = normalizeExternalUrl(cleaned);
               } else {
                 proj.url = null;
@@ -3370,7 +3403,16 @@
             secondaryParts: secondaryParts,
             note: formatDateRange(edu, isEn),
             notePlaceholder: isEn ? 'Dates' : 'Daty',
-            onNoteChange: function (val) { edu.dates_display = val || null; },
+            onNoteChange: function (val) {
+              const cleaned = (val || '').trim();
+              if (!cleaned) {
+                edu.dates_display = null;
+                edu.start = '';
+                edu.end = null;
+              } else {
+                edu.dates_display = cleaned;
+              }
+            },
             allowBullets: false
           }));
         });
@@ -3384,12 +3426,24 @@
           els.cvPreviewLanguages.appendChild(makeEditableNode('span', l.name + ' (' + l.level + ')', {
             placeholder: 'Język (poziom)',
             onChange: function (val) {
-              const m = val.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
-              if (m) {
-                l.name = m[1].trim();
-                l.level = m[2].trim();
-              } else if (val) {
-                l.name = val;
+              const cleaned = (val || '').trim();
+              const mParen = cleaned.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+              const mDash = cleaned.match(/^(.+?)\s*[-–—:]\s*(.+)$/);
+              if (mParen) {
+                l.name = mParen[1].trim();
+                l.level = mParen[2].trim();
+              } else if (mDash) {
+                l.name = mDash[1].trim();
+                l.level = mDash[2].trim();
+              } else if (cleaned) {
+                const spaceParts = cleaned.split(/\s+/);
+                if (spaceParts.length >= 2) {
+                  l.level = spaceParts.pop();
+                  l.name = spaceParts.join(' ');
+                } else {
+                  l.name = cleaned;
+                  l.level = '';
+                }
               } else {
                 l.name = '';
                 l.level = '';
@@ -4051,8 +4105,13 @@
           });
 
           if (!response.ok || !response.body) {
+            let serverDetail = '';
+            try {
+              const errJson = await response.json();
+              if (errJson && typeof errJson.detail === 'string') serverDetail = errJson.detail;
+            } catch (_ignore) {}
             throw new Error(
-              formatRateLimitMessage(response, 'Błąd generowania CV (HTTP ' + response.status + ')')
+              formatRateLimitMessage(response, serverDetail || ('Błąd generowania CV (HTTP ' + response.status + ')'))
             );
           }
 
@@ -4073,7 +4132,12 @@
               });
               const dataStr = dataLines.join('\n');
               if (!dataStr) continue;
-              const parsed = JSON.parse(dataStr);
+              let parsed;
+              try {
+                parsed = JSON.parse(dataStr);
+              } catch (_parseErr) {
+                continue;
+              }
 
               if (eventType === 'step') {
                 const idx = GENERATION_STEPS.findIndex(function (s) { return s.node === parsed.node; });
@@ -4100,13 +4164,13 @@
           while (true) {
             const { value, done } = await reader.read();
             if (done) {
-              buffer += decoder.decode().replace(/\r\n/g, '\n');
+              buffer = (buffer + decoder.decode()).replace(/\r\n/g, '\n');
               if (buffer.trim()) {
                 await processSseFrames([buffer]);
               }
               break;
             }
-            buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+            buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n');
 
             const frames = buffer.split('\n\n');
             buffer = frames.pop() || '';
@@ -4122,6 +4186,7 @@
           stopGenWaitAnimation();
           renderGenerationProgress(GENERATION_STEPS.length - 1, GENERATION_STEPS.length);
           await sleep(160);
+          if (controller.signal.aborted) return;
 
           state.lastRunId = finalData.runId;
           state.lastCvResult = finalData.cv;
@@ -4137,9 +4202,12 @@
           renderMobileResultTab();
 
           if (finalData.verified === false || finalData.fitsOnePage === false) {
+            const firstErr = Array.isArray(finalData.validationErrors) && finalData.validationErrors.length
+              ? (' (' + finalData.validationErrors[0] + ')')
+              : '';
             els.cvWarningBanner.textContent = !finalData.fitsOnePage
               ? 'CV może nieznacznie przekraczać 1 stronę A4 — sprawdź układ lub skróć 1–2 punkty poniżej.'
-              : 'Sprawdź wygenerowaną treść CV przed pobraniem PDF.';
+              : ('Sprawdź wygenerowaną treść CV przed pobraniem PDF' + firstErr);
             els.cvWarningBanner.classList.remove('hidden');
           } else {
             els.cvWarningBanner.classList.add('hidden');
@@ -4264,25 +4332,40 @@
       });
 
       function addSkillTag(raw) {
-        const cleaned = (raw || '').trim().replace(/,+$/, '').trim().slice(0, 64);
-        if (!cleaned) return;
-        const existingIdx = state.profile.skills.findIndex(function (s) {
-          return normalizeText(s.name) === normalizeText(cleaned);
-        });
-        if (existingIdx !== -1) {
-          state.profile.skills[existingIdx].active = true;
-        } else {
-          if (state.profile.skills.length >= MAX_PROFILE_SKILLS) {
-            showToast('Możesz dodać maksymalnie ' + MAX_PROFILE_SKILLS + ' umiejętności.');
-            return;
+        const parts = (raw || '')
+          .split(/[,;\n]+/)
+          .map(function (item) { return item.trim().slice(0, 64); })
+          .filter(Boolean);
+        if (parts.length === 0) return;
+
+        let changed = false;
+        let hitLimit = false;
+        parts.forEach(function (cleaned) {
+          const existingIdx = state.profile.skills.findIndex(function (s) {
+            return normalizeText(s.name) === normalizeText(cleaned);
+          });
+          if (existingIdx !== -1) {
+            if (!state.profile.skills[existingIdx].active) {
+              state.profile.skills[existingIdx].active = true;
+              changed = true;
+            }
+          } else if (state.profile.skills.length >= MAX_PROFILE_SKILLS) {
+            hitLimit = true;
+          } else {
+            state.profile.skills.push({ name: cleaned, active: true });
+            changed = true;
           }
-          state.profile.skills.push({ name: cleaned, active: true });
+        });
+        if (hitLimit) {
+          showToast('Możesz dodać maksymalnie ' + MAX_PROFILE_SKILLS + ' umiejętności.');
         }
         els.inputSkillNew.value = '';
-        renderFormSkillsChips();
-        updateFormActionLinks();
-        hideValidationAlert();
-        onProfileSkillsChanged(false);
+        if (changed) {
+          renderFormSkillsChips();
+          updateFormActionLinks();
+          hideValidationAlert();
+          onProfileSkillsChanged(false);
+        }
       }
 
       els.inputSkillNew.addEventListener('keydown', function (e) {
@@ -4446,6 +4529,12 @@
         }
       });
 
+      els.cvA4Sheet.addEventListener('focusin', function () {
+        if (state.cvTyping) {
+          finishCvTypewriterImmediately();
+        }
+      });
+
       els.btnMobileTabOffer.addEventListener('click', function () {
         state.mobileResultTab = 'offer';
         renderMobileResultTab();
@@ -4467,12 +4556,13 @@
         renderCvFromApiResult(state.editedCv);
         if (state.cvHasSavedEdits && state.lastRunId) {
           state.cvDirty = true;
-          await saveEditedCvIfNeeded(true, { markReset: true });
+          const ok = await saveEditedCvIfNeeded(true, { markReset: true });
+          if (ok) showToast('Przywrócono oryginalną wersję CV.');
         } else {
           state.cvDirty = false;
           updateCvEditToolbar();
+          showToast('Przywrócono oryginalną wersję CV.');
         }
-        showToast('Przywrócono oryginalną wersję CV.');
       });
 
       els.cvPreviewName.addEventListener('input', function () {
@@ -4597,7 +4687,10 @@
       document.addEventListener('keydown', function (e) {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && state.rightStage === 'result') {
           e.preventDefault();
-          saveEditedCvIfNeeded(true, { showSavedToast: true });
+          finishCvTypewriterImmediately();
+          if (state.cvDirty) {
+            saveEditedCvIfNeeded(true, { showSavedToast: true });
+          }
         }
       });
 

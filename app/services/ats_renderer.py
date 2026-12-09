@@ -72,8 +72,8 @@ def escape_html(text: str) -> str:
 
 def display_url(url: str) -> str:
     """'https://www.github.com/jan/' -> 'github.com/jan'."""
-    cleaned = re.sub(r"^https?://", "", url or "")
-    cleaned = re.sub(r"^www\.", "", cleaned)
+    cleaned = re.sub(r"^https?://", "", url or "", flags=re.IGNORECASE)
+    cleaned = re.sub(r"^www\.", "", cleaned, flags=re.IGNORECASE)
     return cleaned.rstrip("/")
 
 
@@ -96,7 +96,8 @@ def format_date_range(
     if not start:
         return None
     start_str = _format_month_year(start)
-    end_str = present_label if end is None else _format_month_year(end)
+    end_clean = end.strip() if isinstance(end, str) else ""
+    end_str = present_label if not end_clean else _format_month_year(end_clean)
     return f"{start_str}{DATE_RANGE}{end_str}"
 
 
@@ -153,13 +154,13 @@ def render_cv_html(cv: CvContent) -> str:
     if basics.phone:
         contact_items.append(escape_html(basics.phone))
     for lnk in basics.links:
-        url = lnk.get("url", "")
+        url = lnk.url if hasattr(lnk, "url") else lnk.get("url", "")
         if url:
             contact_items.append(_link(url, display_url(url)))
 
-    sections: list[str] = [
-        _section(label["summary"], f"<p>{escape_html(cv.summary)}</p>"),
-    ]
+    sections: list[str] = []
+    if cv.summary and cv.summary.strip():
+        sections.append(_section(label["summary"], f"<p>{escape_html(cv.summary)}</p>"))
 
     if cv.skills:
         skill_lines = "\n".join(
@@ -244,16 +245,33 @@ def _estimate_pt_height(cv: CvContent) -> float:
     chars_per_line = 92.0
     bullet_chars_per_line = 86.0
 
-    # Header: h1 (24pt) + headline (17pt) + contact (17pt)
-    height = 58.0
-
     def wrapped_lines(text: str, width: float = chars_per_line) -> int:
         if not text:
             return 0
         return max(1, math.ceil(len(text) / width))
 
+    # Header: h1 (24pt) + headline (1+ lines) + contact (1+ lines)
+    contact_parts = [
+        p
+        for p in (
+            cv.basics.location,
+            cv.basics.email,
+            cv.basics.phone,
+            *(display_url(lnk.url if hasattr(lnk, "url") else lnk.get("url", "")) for lnk in cv.basics.links),
+        )
+        if p
+    ]
+    contact_len = len(SEPARATOR.join(contact_parts))
+    height = (
+        24.0
+        + wrapped_lines(cv.headline, 76.0) * 16.0
+        + (wrapped_lines("x" * contact_len, 96.0) * 14.0 if contact_len else 0.0)
+        + 4.0
+    )
+
     # Summary section
-    height += 28.0 + wrapped_lines(cv.summary) * line_pt
+    if cv.summary and cv.summary.strip():
+        height += 28.0 + wrapped_lines(cv.summary) * line_pt
 
     # Skills section
     if cv.skills:
@@ -268,7 +286,8 @@ def _estimate_pt_height(cv: CvContent) -> float:
         for idx, job in enumerate(cv.experience):
             if idx > 0:
                 height += 6.0
-            height += line_pt  # title row
+            row_len = len(job.role) + len(job.company or "") + len(job.location or "") + 18
+            height += wrapped_lines("x" * row_len, 82.0) * line_pt  # title row
             if job.highlights:
                 height += 2.0
                 for b_idx, bullet in enumerate(job.highlights):
@@ -282,7 +301,8 @@ def _estimate_pt_height(cv: CvContent) -> float:
         for idx, proj in enumerate(cv.projects):
             if idx > 0:
                 height += 6.0
-            height += line_pt
+            proj_row_len = len(proj.name) + len(proj.description or "") + len(proj.url or proj.dates or "") + 6
+            height += wrapped_lines("x" * proj_row_len, 82.0) * line_pt
             if proj.highlights:
                 height += 2.0
                 for b_idx, bullet in enumerate(proj.highlights):

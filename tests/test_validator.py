@@ -191,3 +191,41 @@ def test_rejects_meta_tailoring_skill_group_labels() -> None:
     )
     errors_en = validate_tailored_cv(profile, draft_en)
     assert any("Core / Matched" in err for err in errors_en)
+
+
+def test_validator_catches_polish_inflected_tech_and_meta_prose_and_cefr_digits() -> None:
+    profile = get_demo_profile()
+    draft = _valid_draft().model_copy(
+        update={
+            "summary": (
+                "Swoje doświadczenie dopasowane do oferty wykorzystuję od 2 lat "
+                "przy wdrażaniu usług w Dockerze i mikroserwisów w Javie."
+            )
+        }
+    )
+    errors = validate_tailored_cv(profile, draft)
+    assert any('technology "docker"' in err for err in errors)
+    assert any('technology "java"' in err for err in errors)
+    assert any('number "2"' in err for err in errors)
+    assert any("dopasowane do oferty" in err for err in errors)
+
+
+def test_apply_tailored_cv_clamps_oversized_fields_without_crashing() -> None:
+    profile = get_demo_profile()
+    draft = _valid_draft().model_copy(
+        update={
+            "headline": "A" * 350,
+            "consent": "C" * 800,
+            "skills": [SkillGroup(name=f"G{i}", skills=["Python"]) for i in range(15)],
+        }
+    )
+    errors = validate_tailored_cv(profile, draft)
+    assert any("headline:" in e for e in errors)
+    assert any("consent:" in e for e in errors)
+    assert any("groups, allowed at most 12" in e for e in errors)
+
+    # Defensive materialization never raises ValidationError
+    cv = apply_tailored_cv(profile, draft)
+    assert len(cv.headline) == 240
+    assert cv.consent is not None and len(cv.consent) == 600
+    assert len(cv.skills) <= 12

@@ -613,9 +613,11 @@ async def sync_eldorado_offers(
                     errors += 1
                     continue
 
-            # Commit per batch so partial progress survives HTTP/proxy timeouts
+            # Commit per batch so partial progress survives HTTP/proxy timeouts; roll back failed savepoints
             if batch_upserted > 0:
                 await session.commit()
+            elif session.in_transaction():
+                await session.rollback()
 
         # Safely prune vanished czyjesteldorado.pl offers only when a full healthy sitemap was scanned
         pruned_expired = 0

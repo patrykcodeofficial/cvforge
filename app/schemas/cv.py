@@ -11,6 +11,7 @@ from app.schemas.profile import (
     EducationEntry,
     ExperienceEntry,
     LanguageEntry,
+    LinkEntry,
     ProjectEntry,
 )
 
@@ -66,7 +67,7 @@ class CvBasics(BaseModel):
     email: str = Field(default="", max_length=160)
     phone: str | None = Field(default=None, max_length=40)
     location: str | None = Field(default=None, max_length=120)
-    links: list[dict[str, str]] = Field(default_factory=list, max_length=10)
+    links: list[LinkEntry] = Field(default_factory=list, max_length=10)
 
 
 class CvContent(BaseModel):

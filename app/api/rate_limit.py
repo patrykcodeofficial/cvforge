@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import time
-from collections import deque
+from collections import OrderedDict, deque
 
 from fastapi import Depends, HTTPException, Request, status
 
@@ -17,7 +17,7 @@ class SlidingWindowRateLimiter:
     def __init__(self, window_seconds: float = 60.0, max_tracked_ips: int = 2048) -> None:
         self._window_seconds = window_seconds
         self._max_tracked_ips = max_tracked_ips
-        self._buckets: dict[str, deque[float]] = {}
+        self._buckets: OrderedDict[str, deque[float]] = OrderedDict()
 
     def clear(self) -> None:
         """Reset all tracked request timestamps (used in tests)."""
@@ -44,6 +44,8 @@ class SlidingWindowRateLimiter:
         if bucket is None:
             bucket = deque()
             self._buckets[key] = bucket
+        else:
+            self._buckets.move_to_end(key)
 
         while bucket and bucket[0] <= cutoff:
             bucket.popleft()

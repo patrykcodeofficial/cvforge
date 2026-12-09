@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import re
+import zlib
 
 from app.schemas.profile import (
     CandidateProfile,
@@ -193,12 +194,12 @@ def parse_cv_text(
         date_m = _DATE_RANGE_RE.search(line)
         clean_header = _DATE_RANGE_RE.sub("", line).strip(" ()·-|—–")
         looks_like_header = date_m is not None or (
-            len(clean_header) <= 96 and ("·" in line or "|" in line or "—" in line)
+            len(clean_header) <= 96 and ("·" in line or "|" in line or "—" in line or " – " in line)
         )
         if looks_like_header and clean_header:
             if len(experience) >= 25:
                 continue
-            parts = re.split(r"\s*[·|—]\s*", clean_header, maxsplit=1)
+            parts = re.split(r"\s*[·|—–]\s*", clean_header, maxsplit=1)
             entry_role = parts[0].strip()[:160] or (role or "Software Developer")[:160]
             company = ""
             entry_loc: str | None = None
@@ -207,7 +208,7 @@ def parse_cv_text(
                 company = sub[0]
                 if len(sub) > 1:
                     entry_loc = sub[1]
-            dates_str = date_m.group(1).strip()[:60] if date_m else None
+            dates_str = re.sub(r"\s*[-—–]\s*", " – ", date_m.group(1).strip())[:60] if date_m else None
             cur_exp = ExperienceEntry(
                 id=f"exp-{len(experience) + 1}",
                 role=entry_role,
@@ -253,14 +254,14 @@ def parse_cv_text(
             proj_url = (raw_u if raw_u.startswith("http") else f"https://{raw_u}")[:300]
             clean_line = line.replace(url_m.group(0), "").strip(" ()·-|—–")
         looks_like_header = len(clean_line) <= 96 and (
-            "·" in clean_line or "|" in clean_line or "—" in clean_line or cur_proj is None
+            "·" in clean_line or "|" in clean_line or "—" in clean_line or " – " in clean_line or cur_proj is None
         )
         if looks_like_header and clean_line:
             if len(projects) >= 20:
                 continue
-            parts = re.split(r"\s*[·|—]\s*", clean_line, maxsplit=1)
+            parts = re.split(r"\s*[·|—–]\s*", clean_line, maxsplit=1)
             proj_name = parts[0].strip()[:160] or "Projekt"
-            proj_desc = parts[1].strip()[:300] if len(parts) > 1 else ""
+            proj_desc = parts[1].strip().rstrip(".")[:300] if len(parts) > 1 else ""
             cur_proj = ProjectEntry(
                 id=f"proj-{len(projects) + 1}",
                 name=proj_name,
@@ -281,9 +282,9 @@ def parse_cv_text(
         if not clean:
             continue
         date_m = _DATE_RANGE_RE.search(clean)
-        dates_str = date_m.group(1).strip()[:60] if date_m else None
+        dates_str = re.sub(r"\s*[-—–]\s*", " – ", date_m.group(1).strip())[:60] if date_m else None
         without_dates = _DATE_RANGE_RE.sub("", clean).strip(" ()·-|—–")
-        parts = re.split(r"\s*[·|—]\s*", without_dates, maxsplit=1)
+        parts = re.split(r"\s*[·|—–]\s*", without_dates, maxsplit=1)
         inst = parts[0].strip()[:200]
         degree = ""
         field: str | None = None
@@ -376,7 +377,13 @@ def parse_pdf_bytes(pdf_bytes: bytes, file_name: str = "uploaded.pdf") -> Candid
     try:
         reader = PdfReader(io.BytesIO(pdf_bytes))
         if reader.is_encrypted:
-            raise ValueError("PDF file is password-protected and cannot be read.")
+            # Many Canva/Word exports carry an owner password with an empty user password
+            try:
+                decrypted = reader.decrypt("")
+            except Exception:
+                decrypted = 0
+            if not decrypted:
+                raise ValueError("PDF file is password-protected and cannot be read.")
         extracted_pages: list[str] = []
         total_chars = 0
         for page in reader.pages[:MAX_PDF_PAGES]:
@@ -390,7 +397,18 @@ def parse_pdf_bytes(pdf_bytes: bytes, file_name: str = "uploaded.pdf") -> Candid
                 total_chars += len(sliced)
     except ValueError:
         raise
-    except (PyPdfError, OSError, KeyError, IndexError, TypeError) as exc:
+    except (
+        PyPdfError,
+        OSError,
+        KeyError,
+        IndexError,
+        TypeError,
+        AttributeError,
+        NotImplementedError,
+        RecursionError,
+        OverflowError,
+        zlib.error,
+    ) as exc:
         raise ValueError(
             "Uploaded PDF is corrupted or uses an unsupported format."
         ) from exc

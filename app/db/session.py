@@ -70,6 +70,8 @@ def normalize_database_url(database_url: str) -> tuple[str, dict[str, Any]]:
 
         new_query = urlencode(kept_params)
         rewritten = urlunsplit((parts.scheme, parts.netloc, parts.path, new_query, parts.fragment))
+        if "-pooler." in rewritten:
+            connect_args.setdefault("statement_cache_size", 0)
 
     return rewritten, connect_args
 

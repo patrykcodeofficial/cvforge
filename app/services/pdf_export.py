@@ -1,7 +1,7 @@
 """Graceful WeasyPrint PDF export and real A4 page counting with bounded concurrency.
 
 On Linux/Docker with GTK/Pango installed, renders real A4 PDF bytes under an
-`asyncio.Semaphore(2)` guard so concurrent requests cannot OOM a 0.5 GiB container.
+`asyncio.Semaphore(1)` guard so concurrent requests cannot OOM a 0.5 GiB container.
 On bare Windows without GTK libraries, degrades gracefully without crashing.
 """
 

@@ -19,8 +19,14 @@ from app.services.llm import (
     MatchedEvidence,
     OpenAICompatibleLlmProvider,
     _extract_json_object,
+    clear_llm_cooldowns,
     get_llm_provider,
 )
+
+
+@pytest.fixture(autouse=True)
+def _reset_llm_cooldowns() -> None:
+    clear_llm_cooldowns()
 
 
 def _sample_offer() -> ParsedOffer:
@@ -100,6 +106,10 @@ def test_extract_json_object_strips_think_and_fences() -> None:
     raw = '<think>Analyzing offer carefully... {ignored}</think>\n```json\n{"language": "pl", "headline": "Dev"}\n```'
     extracted = _extract_json_object(raw)
     assert json.loads(extracted) == {"language": "pl", "headline": "Dev"}
+
+    # Half-open prefilled </think> tag and prose with stray braces before valid JSON
+    half_open = 'Let me plan {step 1}\n</think>\nSure {not json} here is the JSON:\n{"language": "en", "headline": "Eng"}'
+    assert json.loads(_extract_json_object(half_open)) == {"language": "en", "headline": "Eng"}
 
 
 @pytest.mark.asyncio
@@ -497,3 +507,89 @@ async def test_groq_strips_unsupported_reasoning_format_without_dropping_high_ef
     assert "reasoning_format" not in sent_payloads[1]
     assert sent_payloads[1]["reasoning_effort"] == "high"
     assert provider.last_effective_reasoning_effort == "high"
+
+
+@pytest.mark.asyncio
+async def test_openai_compat_max_tokens_swap_does_not_ping_pong(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent_payloads: list[dict] = []
+    valid_json = _valid_draft().model_dump_json()
+
+    class _TokenSwapClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self) -> _TokenSwapClient:
+            return self
+
+        async def __aexit__(self, *args) -> None:
+            return None
+
+        async def post(self, url: str, *, headers: dict, json: dict) -> httpx.Response:
+            sent_payloads.append(dict(json))
+            req = httpx.Request("POST", url)
+            if "max_tokens" in json:
+                return httpx.Response(
+                    400,
+                    request=req,
+                    text='{"error": {"message": "Unsupported parameter: max_tokens. Use max_completion_tokens instead."}}',
+                )
+            return httpx.Response(
+                200,
+                request=req,
+                json={"choices": [{"finish_reason": "stop", "message": {"content": valid_json}}]},
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", _TokenSwapClient)
+    provider = OpenAICompatibleLlmProvider(
+        provider_label="openai_compat",
+        base_url="https://api.example.com/v1",
+        api_key="sk-test",
+        model="reasoning-model",
+        use_max_completion_tokens=False,
+    )
+    draft = await provider.draft_cv(
+        profile=get_demo_profile(),
+        offer=_sample_offer(),
+        evidence=_sample_evidence(),
+        feedback=[],
+        attempt=1,
+    )
+    assert draft.language == "pl"
+    assert len(sent_payloads) == 2
+    assert "max_tokens" in sent_payloads[0]
+    assert "max_completion_tokens" in sent_payloads[1]
+    assert "max_tokens" not in sent_payloads[1]
+
+
+@pytest.mark.asyncio
+async def test_shared_cooldown_persists_across_provider_instances(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    called: list[str] = []
+
+    async def fake_call_1(model_name: str, _prompt: str) -> TailoredCvDraft | None:
+        called.append(f"p1:{model_name}")
+        if model_name == "openai/gpt-oss-120b":
+            raise LlmRateLimitError("429", retry_after=20, provider="groq")
+        return _valid_draft()
+
+    async def fake_call_2(model_name: str, _prompt: str) -> TailoredCvDraft | None:
+        called.append(f"p2:{model_name}")
+        return _valid_draft()
+
+    cfg = Settings(llm_provider="groq", groq_api_key="gsk-test")
+    p1 = get_llm_provider(cfg)
+    p2 = get_llm_provider(cfg)
+    monkeypatch.setattr(p1, "_call_single_model", fake_call_1)
+    monkeypatch.setattr(p2, "_call_single_model", fake_call_2)
+
+    await p1.draft_cv(get_demo_profile(), _sample_offer(), _sample_evidence(), [], 1)
+    await p2.draft_cv(get_demo_profile(), _sample_offer(), _sample_evidence(), [], 1)
+
+    assert called == [
+        "p1:openai/gpt-oss-120b",
+        "p1:qwen/qwen3.8-27b",
+        "p2:qwen/qwen3.8-27b",
+    ]

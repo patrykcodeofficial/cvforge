@@ -41,12 +41,23 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
     if settings.is_postgres:
         async def _safe_pg_bootstrap() -> None:
-            try:
-                await _bootstrap_database(settings, manager)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.exception("Background PostgreSQL bootstrap failed")
+            for attempt in range(1, 4):
+                try:
+                    await _bootstrap_database(settings, manager)
+                    return
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    if attempt >= 3:
+                        logger.exception("Background PostgreSQL bootstrap failed after %d attempts", attempt)
+                        return
+                    logger.warning(
+                        "Background PostgreSQL bootstrap attempt %d failed; retrying in %ds",
+                        attempt,
+                        attempt * 2,
+                        exc_info=True,
+                    )
+                    await asyncio.sleep(attempt * 2)
 
         bg_task = asyncio.create_task(_safe_pg_bootstrap())
     else:
