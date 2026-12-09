@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.schemas.profile import (
     CandidateProfile,
@@ -16,11 +16,12 @@ from app.schemas.profile import (
 
 CvLanguage = Literal["pl", "en"]
 RequestedLanguage = Literal["auto", "pl", "en"]
+CvSkillStr = Annotated[str, StringConstraints(max_length=64)]
 
 
 class SkillGroup(BaseModel):
-    name: str = Field(..., min_length=1)
-    skills: list[str] = Field(..., min_length=1)
+    name: str = Field(..., min_length=1, max_length=120)
+    skills: list[CvSkillStr] = Field(..., min_length=1, max_length=60)
 
 
 class TailoredExperienceItem(BaseModel):
@@ -61,11 +62,11 @@ class TailoredCvDraft(BaseModel):
 
 
 class CvBasics(BaseModel):
-    name: str
-    email: str = ""
-    phone: str | None = None
-    location: str | None = None
-    links: list[dict[str, str]] = Field(default_factory=list)
+    name: str = Field(..., max_length=160)
+    email: str = Field(default="", max_length=160)
+    phone: str | None = Field(default=None, max_length=40)
+    location: str | None = Field(default=None, max_length=120)
+    links: list[dict[str, str]] = Field(default_factory=list, max_length=10)
 
 
 class CvContent(BaseModel):
@@ -73,14 +74,14 @@ class CvContent(BaseModel):
 
     language: CvLanguage
     basics: CvBasics
-    headline: str
-    summary: str
-    skills: list[SkillGroup]
-    experience: list[ExperienceEntry]
-    projects: list[ProjectEntry]
-    education: list[EducationEntry]
-    languages: list[LanguageEntry]
-    consent: str | None = None
+    headline: str = Field(..., max_length=240)
+    summary: str = Field(..., max_length=3000)
+    skills: list[SkillGroup] = Field(..., max_length=12)
+    experience: list[ExperienceEntry] = Field(..., max_length=25)
+    projects: list[ProjectEntry] = Field(..., max_length=20)
+    education: list[EducationEntry] = Field(..., max_length=10)
+    languages: list[LanguageEntry] = Field(..., max_length=10)
+    consent: str | None = Field(default=None, max_length=600)
 
 
 class CvGenerateRequest(BaseModel):
@@ -100,5 +101,19 @@ class CvGenerateResponse(BaseModel):
     provider: str
     latency_ms: int
     validation_errors: list[str] = Field(default_factory=list)
+    cv: CvContent
+    html: str
+
+
+class CvUpdateRequest(BaseModel):
+    """User-edited CV payload persisted before server-side A4 PDF export."""
+
+    cv: CvContent
+
+
+class CvUpdateResponse(BaseModel):
+    run_id: str
+    fits_one_page: bool
+    page_fill: float
     cv: CvContent
     html: str

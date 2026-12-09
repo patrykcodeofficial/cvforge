@@ -89,6 +89,8 @@ class JobOfferModel(Base):
     )
     description: Mapped[str] = mapped_column(Text, nullable=False)
     url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    apply_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    source: Mapped[str | None] = mapped_column(String(120), nullable=True)
     embedding: Mapped[list[float] | None] = mapped_column(
         EmbeddingVector(DEFAULT_EMBEDDING_DIM),
         nullable=True,

@@ -24,6 +24,8 @@ class JobOfferOut(BaseModel):
     keywords: list[str]
     description: str
     url: str | None = None
+    apply_url: str | None = None
+    source: str | None = None
 
 
 class OfferMatchRequest(BaseModel):

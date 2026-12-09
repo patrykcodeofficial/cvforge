@@ -13,7 +13,13 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
-from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,16 +29,23 @@ from app.db.models import CandidateProfileModel, CvRunModel, JobOfferModel
 from app.db.seed import get_demo_profile
 from app.db.session import cleanup_expired_pii, get_db_manager, get_db_session
 from app.graph.state import CvGraphState
-from app.schemas.cv import CvContent, CvGenerateRequest, CvGenerateResponse
+from app.schemas.cv import (
+    CvContent,
+    CvGenerateRequest,
+    CvGenerateResponse,
+    CvUpdateRequest,
+    CvUpdateResponse,
+)
 from app.schemas.offer import OfferMatchRequest, OfferMatchResponse
 from app.schemas.profile import CandidateProfile
+from app.services.ats_renderer import check_one_page_fit_async, render_cv_html
 from app.services.embeddings import get_embedding_provider
 from app.services.llm import get_llm_provider
 from app.services.matching import clear_match_cache, match_job_offers
 from app.services.pdf_export import is_weasyprint_available, render_pdf_bytes_async
 from app.services.pdf_parser import parse_freeform_experience_text, parse_pdf_bytes
 from app.services.skills import slugify
-from app.services.sync import SyncResult, sync_eldorado_offers
+from app.services.sync import SyncResult, resolve_offer_apply_url, sync_eldorado_offers
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -250,6 +263,47 @@ async def match_offers(
     return await match_job_offers(session=session, request=req, embedder=embedder)
 
 
+@router.get(
+    "/api/offers/{offer_id}/apply",
+    dependencies=[Depends(match_rate_limit_dependency)],
+)
+async def redirect_to_original_offer(offer_id: int) -> RedirectResponse:
+    """Redirect directly to the source job portal (resolving & caching apply_url on demand)."""
+    manager = get_db_manager()
+    async with manager.session_factory() as session:
+        offer_row = await session.get(JobOfferModel, offer_id)
+        if offer_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Job offer id={offer_id} not found.",
+            )
+        cached_apply = (offer_row.apply_url or "").strip()
+        offer_url = (offer_row.url or "").strip()
+
+    target_url = cached_apply
+    if not target_url and offer_url.startswith("https://czyjesteldorado.pl/"):
+        resolved_apply, resolved_source = await resolve_offer_apply_url(offer_url)
+        if resolved_apply:
+            target_url = resolved_apply
+            # Cache resolved apply_url & source in DB using a short-lived session
+            async with manager.session_factory() as update_session:
+                row = await update_session.get(JobOfferModel, offer_id)
+                if row is not None:
+                    row.apply_url = resolved_apply[:300]
+                    if resolved_source and not row.source:
+                        row.source = resolved_source[:120]
+                    await update_session.commit()
+
+    final_url = target_url or offer_url
+    if not final_url or not final_url.startswith(("https://", "http://")):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Offer has no external URL.",
+        )
+
+    return RedirectResponse(url=final_url, status_code=status.HTTP_302_FOUND)
+
+
 @router.post("/api/sync/run", response_model=SyncResult)
 async def run_offer_sync(
     max_pages: int = Query(default=80, ge=1, le=300),
@@ -452,6 +506,44 @@ async def generate_cv_stream(
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         },
+    )
+
+
+@router.put(
+    "/api/cv/{run_id}",
+    response_model=CvUpdateResponse,
+    dependencies=[Depends(rate_limit_dependency)],
+)
+async def update_cv_run(
+    run_id: str,
+    req: CvUpdateRequest,
+) -> CvUpdateResponse:
+    """Persist user edits to a generated CV, re-render monochrome ATS HTML, and verify 1-page fit."""
+    manager = get_db_manager()
+    async with manager.session_factory() as check_session:
+        existing = await check_session.get(CvRunModel, run_id)
+        if existing is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="CV run not found.")
+
+    rendered_html = render_cv_html(req.cv)
+    fit = await check_one_page_fit_async(req.cv, rendered_html)
+
+    async with manager.session_factory() as save_session:
+        run_row = await save_session.get(CvRunModel, run_id)
+        if run_row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="CV run not found.")
+        run_row.language = req.cv.language
+        run_row.cv_json = req.cv.model_dump()
+        run_row.rendered_html = rendered_html
+        run_row.fits_one_page = fit.fits_one_page
+        await save_session.commit()
+
+    return CvUpdateResponse(
+        run_id=run_id,
+        fits_one_page=fit.fits_one_page,
+        page_fill=fit.page_fill,
+        cv=req.cv,
+        html=rendered_html,
     )
 
 

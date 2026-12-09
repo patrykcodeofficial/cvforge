@@ -126,6 +126,8 @@ class _OfferCandidate:
     keywords: list[str]
     url: str | None
     description: str = ""
+    apply_url: str | None = None
+    source: str | None = None
 
 ROLE_STOPWORDS: frozenset[str] = frozenset(
     {
@@ -446,6 +448,8 @@ def _offer_to_schema(model: JobOfferModel | _OfferCandidate) -> JobOfferOut:
         keywords=list(model.keywords or []),
         description=model.description,
         url=model.url,
+        apply_url=getattr(model, "apply_url", None),
+        source=getattr(model, "source", None),
     )
 
 

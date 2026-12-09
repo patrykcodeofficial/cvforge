@@ -132,6 +132,25 @@ async def ensure_postgres_keywords_jsonb(conn: AsyncConnection) -> None:
         )
 
 
+async def ensure_offer_extra_columns(conn: AsyncConnection) -> None:
+    """Idempotently add `apply_url` and `source` columns to `job_offers` on existing DBs."""
+    if conn.dialect.name == "postgresql":
+        await conn.execute(
+            text("ALTER TABLE job_offers ADD COLUMN IF NOT EXISTS apply_url VARCHAR(300)")
+        )
+        await conn.execute(
+            text("ALTER TABLE job_offers ADD COLUMN IF NOT EXISTS source VARCHAR(120)")
+        )
+        return
+
+    cols_rows = (await conn.execute(text("PRAGMA table_info(job_offers)"))).all()
+    existing_cols = {str(r[1]).lower() for r in cols_rows}
+    if "apply_url" not in existing_cols:
+        await conn.execute(text("ALTER TABLE job_offers ADD COLUMN apply_url VARCHAR(300)"))
+    if "source" not in existing_cols:
+        await conn.execute(text("ALTER TABLE job_offers ADD COLUMN source VARCHAR(120)"))
+
+
 async def ensure_postgres_search_indexes(conn: AsyncConnection) -> None:
     """Ensure JSONB column type, pgvector HNSW index, and JSONB GIN index exist on PostgreSQL."""
     if conn.dialect.name != "postgresql":
@@ -192,7 +211,17 @@ class DatabaseManager:
                                 "AND to_regclass(current_schema() || '.candidate_profiles') IS NOT NULL "
                                 "AND to_regclass(current_schema() || '.cv_runs') IS NOT NULL "
                                 "AND to_regclass(current_schema() || '.ix_job_offers_embedding_hnsw') IS NOT NULL "
-                                "AND to_regclass(current_schema() || '.ix_job_offers_keywords_gin') IS NOT NULL"
+                                "AND to_regclass(current_schema() || '.ix_job_offers_keywords_gin') IS NOT NULL "
+                                "AND EXISTS ("
+                                "  SELECT 1 FROM information_schema.columns "
+                                "  WHERE table_schema = current_schema() "
+                                "  AND table_name = 'job_offers' AND column_name = 'apply_url'"
+                                ") "
+                                "AND EXISTS ("
+                                "  SELECT 1 FROM information_schema.columns "
+                                "  WHERE table_schema = current_schema() "
+                                "  AND table_name = 'job_offers' AND column_name = 'source'"
+                                ")"
                             )
                         )
                     ).scalar()
@@ -200,6 +229,7 @@ class DatabaseManager:
                         return
                 await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             await conn.run_sync(Base.metadata.create_all)
+            await ensure_offer_extra_columns(conn)
             if conn.dialect.name == "postgresql":
                 if create_search_indexes:
                     await ensure_postgres_search_indexes(conn)

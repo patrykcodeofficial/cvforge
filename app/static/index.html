@@ -556,6 +556,175 @@
       transition: opacity 200ms ease, transform 200ms ease;
     }
 
+    /* Stage 3: Full-Width Studio Split-View (Offer Preview + Live-Editable CV) */
+    .cvf-stage-studio .cvf-split-left {
+      display: none !important;
+    }
+
+    .cvf-stage-studio .cvf-split-right {
+      padding-left: 1.25rem;
+      padding-right: 1.25rem;
+    }
+
+    @media (min-width: 1024px) {
+      .cvf-stage-studio .cvf-split-right {
+        padding-left: 2rem;
+        padding-right: 2rem;
+      }
+    }
+
+    @media (min-width: 1280px) {
+      .cvf-stage-studio .cvf-split-right {
+        padding-left: 2.5rem;
+        padding-right: 2.5rem;
+      }
+    }
+
+    .cvf-stage-studio .cvf-print-container {
+      max-width: 1440px;
+    }
+
+    .cvf-offer-scroll {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(214, 146, 106, 0.35) transparent;
+    }
+
+    .cvf-offer-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    .cvf-offer-scroll::-webkit-scrollbar-thumb {
+      background-color: rgba(214, 146, 106, 0.35);
+      border-radius: 999px;
+    }
+
+    /* Formatted Offer Description Typography */
+    .cvf-md {
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: #3E332D;
+    }
+
+    .cvf-md h4 {
+      font-family: 'Bricolage Grotesque', 'Plus Jakarta Sans', sans-serif;
+      font-size: 14.5px;
+      font-weight: 600;
+      color: #1F1815;
+      margin: 1.15rem 0 0.45rem;
+      letter-spacing: -0.01em;
+    }
+
+    .cvf-md h4:first-child {
+      margin-top: 0;
+    }
+
+    .cvf-md p {
+      margin: 0.5rem 0;
+    }
+
+    .cvf-md p:first-child {
+      margin-top: 0;
+    }
+
+    .cvf-md ul {
+      list-style-type: disc;
+      padding-left: 1.2rem;
+      margin: 0.45rem 0 0.65rem;
+    }
+
+    .cvf-md li {
+      margin: 0.28rem 0;
+    }
+
+    .cvf-md strong {
+      font-weight: 600;
+      color: #1F1815;
+    }
+
+    /* Inline ATS Sheet Editing (invisible at rest, warm apricot cue on hover/focus) */
+    .cvf-editable {
+      border-radius: 3px;
+      cursor: text;
+      transition: background-color 120ms ease, box-shadow 120ms ease;
+    }
+
+    .cvf-editable:hover {
+      background-color: rgba(212, 108, 59, 0.06);
+      box-shadow: 0 0 0 2px rgba(212, 108, 59, 0.16);
+    }
+
+    .cvf-editable:focus {
+      outline: none;
+      background-color: rgba(252, 238, 227, 0.48);
+      box-shadow: 0 0 0 2px rgba(212, 108, 59, 0.36);
+    }
+
+    .cvf-editable:empty::before {
+      content: attr(data-placeholder);
+      color: #9A8A80;
+      font-weight: 400;
+    }
+
+    .cvf-edit-li,
+    .cvf-edit-skill-row {
+      position: relative;
+      padding-right: 20px;
+    }
+
+    .cvf-inline-del {
+      position: absolute;
+      right: 0;
+      top: 1px;
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      border: 0;
+      background: transparent;
+      color: #9A8A80;
+      font-size: 13px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      cursor: pointer;
+      transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+    }
+
+    .cvf-edit-li:hover .cvf-inline-del,
+    .cvf-edit-li:focus-within .cvf-inline-del,
+    .cvf-edit-skill-row:hover .cvf-inline-del,
+    .cvf-edit-skill-row:focus-within .cvf-inline-del {
+      opacity: 1;
+    }
+
+    .cvf-inline-del:hover {
+      background-color: #FCEEE3;
+      color: #B85628;
+    }
+
+    .cvf-inline-add {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 4px;
+      padding: 1px 6px;
+      border-radius: 6px;
+      border: 1px dashed rgba(214, 146, 106, 0.35);
+      background: transparent;
+      color: #8A7B72;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+    }
+
+    .cvf-inline-add:hover {
+      color: #6B3418;
+      border-color: #D46C3B;
+      background-color: #FCEEE3;
+    }
+
     @page {
       size: A4;
       margin: 15mm;
@@ -568,6 +737,12 @@
       .cvf-print-grid { display: block !important; }
       .cvf-print-container { max-width: none !important; margin: 0 !important; }
       #rightStateResult { max-width: none !important; padding-bottom: 0 !important; }
+      #resultSplitGrid { display: block !important; }
+      #resultOfferColumn { display: none !important; }
+      #resultCvColumn { display: block !important; }
+      .cvf-editable { background: transparent !important; box-shadow: none !important; outline: none !important; }
+      .cvf-editable:empty::before { content: none !important; }
+      .cvf-edit-li, .cvf-edit-skill-row { padding-right: 0 !important; }
       .cvf-a4-sheet {
         border: none !important;
         box-shadow: none !important;
@@ -954,27 +1129,156 @@
 
         </div>
 
-        <!-- RUNNING STAGE (unboxed, serene editorial progress) -->
-        <div id="rightStateRunning" class="cvf-no-print hidden max-w-[460px] pt-6 space-y-6 cvf-fade-in">
-          <h2 class="cvf-display text-[22px] font-semibold tracking-[-0.02em] cvf-ink">Tworzenie CV…</h2>
-          <div id="generationSteps" class="space-y-0"></div>
-        </div>
-
-        <!-- RESULT STAGE: Crisp Paper Sheet + Clean Integrated Controls -->
-        <div id="rightStateResult" class="hidden max-w-[680px] w-full mx-auto space-y-3.5 pb-8 cvf-fade-in">
-
-          <!-- Clean Aligned Document Toolbar -->
-          <div class="cvf-no-print flex flex-wrap items-center justify-between gap-3">
+        <!-- OFFER DETAIL STAGE (Full Formatted Description + Direct Portal Redirect + Generate CV) -->
+        <div id="rightStateOffer" class="cvf-no-print hidden space-y-5 pb-10 cvf-fade-in">
+          <div class="flex flex-wrap items-center justify-between gap-3">
             <button
-              id="btnBackToOffers"
+              id="btnOfferDetailBack"
               type="button"
               class="text-[13px] font-medium cvf-secondary hover:text-[#1F1815] transition-colors cursor-pointer"
             >
               ← Wróć do ofert
             </button>
 
-            <div class="flex items-center gap-3.5">
-              <span class="text-xs cvf-muted">A4 · ATS</span>
+            <div class="flex flex-wrap items-center gap-2.5">
+              <div class="inline-flex items-center gap-1 mr-1" role="radiogroup" aria-label="Język wygenerowanego CV" title="Język wygenerowanego CV (Auto wykrywa język oferty)">
+                <button type="button" data-lang="auto" aria-checked="true" class="cvf-lang-btn cvf-lang-btn-active px-2.5 py-1 text-xs font-medium cursor-pointer">
+                  Auto
+                </button>
+                <button type="button" data-lang="pl" aria-checked="false" class="cvf-lang-btn px-2.5 py-1 text-xs font-medium cursor-pointer">
+                  PL
+                </button>
+                <button type="button" data-lang="en" aria-checked="false" class="cvf-lang-btn px-2.5 py-1 text-xs font-medium cursor-pointer">
+                  EN
+                </button>
+              </div>
+
+              <a
+                id="offerDetailApplyLink"
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="hidden cvf-btn-secondary rounded-xl px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1"
+              >
+                Otwórz ofertę ↗
+              </a>
+
+              <button
+                id="btnOfferDetailGenerate"
+                type="button"
+                class="cvf-btn-primary rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
+              >
+                Generuj CV
+              </button>
+            </div>
+          </div>
+
+          <article class="cvf-surface rounded-2xl p-6 sm:p-8 space-y-5">
+            <header class="space-y-2.5">
+              <div class="flex flex-wrap items-start justify-between gap-3">
+                <h2 id="offerDetailTitle" class="cvf-display text-[22px] sm:text-[26px] font-semibold tracking-[-0.025em] cvf-ink leading-tight"></h2>
+                <span id="offerDetailMatchPct" class="cvf-mono text-xs font-semibold px-3 py-1 rounded-full tabular-nums whitespace-nowrap shrink-0"></span>
+              </div>
+              <p id="offerDetailMeta" class="text-[13px] cvf-secondary leading-relaxed"></p>
+            </header>
+
+            <div id="offerDetailSkillsWrap" class="flex flex-wrap items-center gap-1.5"></div>
+
+            <div class="cvf-divider"></div>
+
+            <div id="offerDetailDescription" class="cvf-md"></div>
+
+            <div class="cvf-divider"></div>
+
+            <div class="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+              <a
+                id="offerDetailBottomApplyLink"
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="hidden cvf-btn-secondary rounded-xl px-4 py-2 text-xs font-medium inline-flex items-center gap-1"
+              >
+                Otwórz ofertę ↗
+              </a>
+              <button
+                id="btnOfferDetailGenerateBottom"
+                type="button"
+                class="cvf-btn-primary rounded-xl px-5 py-2.5 text-xs font-semibold cursor-pointer"
+              >
+                Generuj CV pod tę ofertę
+              </button>
+            </div>
+          </article>
+        </div>
+
+        <!-- RUNNING STAGE (unboxed, serene editorial progress) -->
+        <div id="rightStateRunning" class="cvf-no-print hidden max-w-[460px] pt-6 space-y-6 cvf-fade-in">
+          <h2 class="cvf-display text-[22px] font-semibold tracking-[-0.02em] cvf-ink">Tworzenie CV…</h2>
+          <div id="generationSteps" class="space-y-0"></div>
+        </div>
+
+        <!-- RESULT STAGE: Full-Width Split-View Studio (Offer Preview + Live-Editable ATS A4 Sheet) -->
+        <div id="rightStateResult" class="hidden w-full space-y-4 pb-10 cvf-fade-in">
+
+          <!-- Clean Studio Toolbar -->
+          <div class="cvf-no-print flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <button
+                id="btnBackToOffers"
+                type="button"
+                class="text-[13px] font-medium cvf-secondary hover:text-[#1F1815] transition-colors cursor-pointer"
+              >
+                ← Wróć do ofert
+              </button>
+
+              <!-- Mobile-only switcher between Offer and CV -->
+              <div id="resultMobileSwitch" class="lg:hidden inline-flex items-center gap-1 rounded-xl p-1 cvf-surface" role="tablist" aria-label="Widok podglądu">
+                <button
+                  id="btnMobileTabOffer"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  class="cvf-lang-btn px-2.5 py-1 text-xs font-medium cursor-pointer"
+                >
+                  Oferta
+                </button>
+                <button
+                  id="btnMobileTabCv"
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  class="cvf-lang-btn cvf-lang-btn-active px-2.5 py-1 text-xs font-medium cursor-pointer"
+                >
+                  CV
+                </button>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+              <span id="cvEditStatus" class="text-xs cvf-muted">A4 · ATS</span>
+              <button
+                id="btnResetCvEdits"
+                type="button"
+                class="hidden text-xs cvf-muted hover:text-[#1F1815] transition-colors cursor-pointer px-1.5"
+              >
+                Resetuj edycję
+              </button>
+              <button
+                id="btnSaveCvEdits"
+                type="button"
+                class="hidden cvf-btn-secondary rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer"
+              >
+                Zapisz zmiany
+              </button>
+              <a
+                id="resultOfferApplyLink"
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="hidden cvf-btn-secondary rounded-lg px-3.5 py-1.5 text-xs font-medium inline-flex items-center gap-1"
+              >
+                Otwórz ofertę ↗
+              </a>
               <button
                 id="btnDownloadPdf"
                 type="button"
@@ -985,49 +1289,87 @@
             </div>
           </div>
 
-          <!-- Quiet Verification Notice (shown only if CV needed extra manual check) -->
-          <div id="cvWarningBanner" class="cvf-no-print hidden rounded-xl px-4 py-2.5 bg-[#FCEEE3] border border-[#ECC4A8] text-xs text-[#6B3418]"></div>
+          <!-- Split-View Studio: Offer Preview (left) + Editable ATS CV Sheet (right) -->
+          <div id="resultSplitGrid" class="grid grid-cols-1 lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)] gap-6 xl:gap-8 items-start">
 
-          <!-- Strict Monochrome ATS Layout A Sheet -->
-          <article id="cvA4Sheet" class="cvf-a4-sheet">
-            <header>
-              <h1 id="cvPreviewName"></h1>
-              <p id="cvPreviewHeadline" class="ats-headline"></p>
-              <p id="cvPreviewContact" class="ats-list ats-contact"></p>
-            </header>
+            <!-- Left Column: Sticky Scrollable Active Offer Reference -->
+            <aside
+              id="resultOfferColumn"
+              class="cvf-no-print hidden lg:block lg:sticky lg:top-[72px] lg:max-h-[calc(100vh-92px)] lg:overflow-y-auto cvf-offer-scroll"
+            >
+              <div class="cvf-surface rounded-2xl p-5 sm:p-6 space-y-4">
+                <div class="space-y-1.5">
+                  <div class="flex items-start justify-between gap-2.5">
+                    <h2 id="resultOfferTitle" class="cvf-display text-[18px] font-semibold tracking-[-0.02em] cvf-ink leading-snug"></h2>
+                    <span id="resultOfferMatchPct" class="hidden cvf-mono text-xs font-semibold px-2.5 py-0.5 rounded-full tabular-nums whitespace-nowrap shrink-0"></span>
+                  </div>
+                  <p id="resultOfferMeta" class="text-xs cvf-muted leading-relaxed"></p>
+                </div>
 
-            <section id="cvSummaryBlock">
-              <h2 id="cvHeadingSummary">Podsumowanie</h2>
-              <p id="cvPreviewSummary"></p>
-            </section>
+                <div id="resultOfferSkills" class="hidden flex flex-wrap items-center gap-1.5"></div>
 
-            <section id="cvSkillsBlock">
-              <h2 id="cvHeadingSkills">Umiejętności</h2>
-              <div id="cvPreviewSkills" class="ats-skills-lines"></div>
-            </section>
+                <div class="cvf-divider"></div>
 
-            <section id="cvExperienceBlock">
-              <h2 id="cvHeadingExperience">Doświadczenie</h2>
-              <div id="cvPreviewExperience"></div>
-            </section>
+                <div id="resultOfferDescription" class="cvf-md"></div>
+              </div>
+            </aside>
 
-            <section id="cvProjectsBlock">
-              <h2 id="cvHeadingProjects">Projekty</h2>
-              <div id="cvPreviewProjects"></div>
-            </section>
+            <!-- Right Column: Live-Editable Monochrome ATS Layout A Sheet -->
+            <div id="resultCvColumn" class="min-w-0 space-y-3">
+              <!-- Quiet Verification / Page-Fit Notice -->
+              <div id="cvWarningBanner" class="cvf-no-print hidden rounded-xl px-4 py-2.5 bg-[#FCEEE3] border border-[#ECC4A8] text-xs text-[#6B3418]"></div>
 
-            <section id="cvEducationBlock">
-              <h2 id="cvHeadingEducation">Edukacja</h2>
-              <div id="cvPreviewEducation"></div>
-            </section>
+              <p class="cvf-no-print text-xs cvf-muted px-0.5">
+                Kliknij dowolny tekst na arkuszu, aby go poprawić — zmiany zapiszą się automatycznie przed pobraniem PDF.
+              </p>
 
-            <section id="cvLanguagesBlock">
-              <h2 id="cvHeadingLanguages">Języki</h2>
-              <p id="cvPreviewLanguages" class="ats-list"></p>
-            </section>
+              <!-- Strict Monochrome ATS Layout A Sheet -->
+              <article id="cvA4Sheet" class="cvf-a4-sheet">
+                <header>
+                  <h1 id="cvPreviewName" class="cvf-editable" contenteditable="true" spellcheck="false" data-placeholder="Imię i nazwisko"></h1>
+                  <p id="cvPreviewHeadline" class="ats-headline cvf-editable" contenteditable="true" data-placeholder="Nagłówek / rola"></p>
+                  <p id="cvPreviewContact" class="ats-list ats-contact"></p>
+                </header>
 
-            <p id="cvConsentBlock" class="ats-consent hidden"></p>
-          </article>
+                <section id="cvSummaryBlock">
+                  <h2 id="cvHeadingSummary">Podsumowanie</h2>
+                  <p id="cvPreviewSummary" class="cvf-editable" contenteditable="true" data-placeholder="Krótkie podsumowanie zawodowe..."></p>
+                </section>
+
+                <section id="cvSkillsBlock">
+                  <h2 id="cvHeadingSkills">Umiejętności</h2>
+                  <div id="cvPreviewSkills" class="ats-skills-lines"></div>
+                  <button id="btnAddSkillGroup" type="button" class="cvf-inline-add cvf-no-print">+ Dodaj kategorię</button>
+                </section>
+
+                <section id="cvExperienceBlock">
+                  <h2 id="cvHeadingExperience">Doświadczenie</h2>
+                  <div id="cvPreviewExperience"></div>
+                </section>
+
+                <section id="cvProjectsBlock">
+                  <h2 id="cvHeadingProjects">Projekty</h2>
+                  <div id="cvPreviewProjects"></div>
+                </section>
+
+                <section id="cvEducationBlock">
+                  <h2 id="cvHeadingEducation">Edukacja</h2>
+                  <div id="cvPreviewEducation"></div>
+                </section>
+
+                <section id="cvLanguagesBlock">
+                  <h2 id="cvHeadingLanguages">Języki</h2>
+                  <p id="cvPreviewLanguages" class="ats-list"></p>
+                </section>
+
+                <p id="cvConsentBlock" class="ats-consent cvf-editable hidden" contenteditable="true" data-placeholder="Klauzula RODO..."></p>
+                <div class="cvf-no-print mt-3">
+                  <button id="btnAddConsent" type="button" class="cvf-inline-add hidden">+ Dodaj klauzulę RODO</button>
+                </div>
+              </article>
+            </div>
+
+          </div>
 
         </div>
 
@@ -1102,14 +1444,16 @@
         appStage: 'start',       // 'start' | 'workspace'
         leftMode: 'pdf',         // 'pdf' | 'form'
         pdfStage: 'empty',       // 'empty' | 'parsing' | 'loaded'
-        rightStage: 'browse',    // 'browse' | 'running' | 'result'
+        rightStage: 'browse',    // 'browse' | 'offer' | 'running' | 'result'
         rightMode: 'offers',     // 'offers' | 'custom'
+        returnStageOnError: 'browse',
         langMode: 'auto',        // 'auto' | 'pl' | 'en'
         activeExample: null,
         usingCustomExperienceText: false,
         offersRevealed: false,
         activeOfferSource: 'pool', // 'pool' | 'custom'
         selectedPoolOffer: null,
+        selectedOfferItem: null,
         matchedOffers: [],
         matchedOfferIds: new Set(),
         offersOffset: 0,
@@ -1126,8 +1470,14 @@
         matchAbortController: null,
         profileLoadSeq: 0,
         pdfDownloading: false,
+        cvSaving: false,
+        cvDirty: false,
+        cvHasSavedEdits: false,
+        mobileResultTab: 'cv',   // 'offer' | 'cv'
         lastRunId: null,
         lastCvResult: null,
+        originalCvResult: null,
+        editedCv: null,
         activeStreamController: null,
         profile: {
           fileName: '',
@@ -1227,13 +1577,41 @@
         btnQuickLoadDemo: document.getElementById('btnQuickLoadDemo'),
         btnGenerateCv: document.getElementById('btnGenerateCv'),
 
+        rightStateOffer: document.getElementById('rightStateOffer'),
+        btnOfferDetailBack: document.getElementById('btnOfferDetailBack'),
+        offerDetailApplyLink: document.getElementById('offerDetailApplyLink'),
+        btnOfferDetailGenerate: document.getElementById('btnOfferDetailGenerate'),
+        offerDetailTitle: document.getElementById('offerDetailTitle'),
+        offerDetailMatchPct: document.getElementById('offerDetailMatchPct'),
+        offerDetailMeta: document.getElementById('offerDetailMeta'),
+        offerDetailSkillsWrap: document.getElementById('offerDetailSkillsWrap'),
+        offerDetailDescription: document.getElementById('offerDetailDescription'),
+        offerDetailBottomApplyLink: document.getElementById('offerDetailBottomApplyLink'),
+        btnOfferDetailGenerateBottom: document.getElementById('btnOfferDetailGenerateBottom'),
+
         rightStateRunning: document.getElementById('rightStateRunning'),
         generationSteps: document.getElementById('generationSteps'),
 
         rightStateResult: document.getElementById('rightStateResult'),
         btnBackToOffers: document.getElementById('btnBackToOffers'),
+        resultMobileSwitch: document.getElementById('resultMobileSwitch'),
+        btnMobileTabOffer: document.getElementById('btnMobileTabOffer'),
+        btnMobileTabCv: document.getElementById('btnMobileTabCv'),
+        cvEditStatus: document.getElementById('cvEditStatus'),
+        btnResetCvEdits: document.getElementById('btnResetCvEdits'),
+        btnSaveCvEdits: document.getElementById('btnSaveCvEdits'),
+        resultOfferApplyLink: document.getElementById('resultOfferApplyLink'),
         btnDownloadPdf: document.getElementById('btnDownloadPdf'),
+        resultSplitGrid: document.getElementById('resultSplitGrid'),
+        resultOfferColumn: document.getElementById('resultOfferColumn'),
+        resultOfferTitle: document.getElementById('resultOfferTitle'),
+        resultOfferMatchPct: document.getElementById('resultOfferMatchPct'),
+        resultOfferMeta: document.getElementById('resultOfferMeta'),
+        resultOfferSkills: document.getElementById('resultOfferSkills'),
+        resultOfferDescription: document.getElementById('resultOfferDescription'),
+        resultCvColumn: document.getElementById('resultCvColumn'),
         cvWarningBanner: document.getElementById('cvWarningBanner'),
+        cvA4Sheet: document.getElementById('cvA4Sheet'),
         cvPreviewName: document.getElementById('cvPreviewName'),
         cvPreviewHeadline: document.getElementById('cvPreviewHeadline'),
         cvPreviewContact: document.getElementById('cvPreviewContact'),
@@ -1242,6 +1620,7 @@
         cvSkillsBlock: document.getElementById('cvSkillsBlock'),
         cvHeadingSkills: document.getElementById('cvHeadingSkills'),
         cvPreviewSkills: document.getElementById('cvPreviewSkills'),
+        btnAddSkillGroup: document.getElementById('btnAddSkillGroup'),
         cvExperienceBlock: document.getElementById('cvExperienceBlock'),
         cvHeadingExperience: document.getElementById('cvHeadingExperience'),
         cvPreviewExperience: document.getElementById('cvPreviewExperience'),
@@ -1255,6 +1634,7 @@
         cvHeadingLanguages: document.getElementById('cvHeadingLanguages'),
         cvPreviewLanguages: document.getElementById('cvPreviewLanguages'),
         cvConsentBlock: document.getElementById('cvConsentBlock'),
+        btnAddConsent: document.getElementById('btnAddConsent'),
 
         toastBar: document.getElementById('toastBar'),
         toastText: document.getElementById('toastText')
@@ -1269,6 +1649,149 @@
           .replace(/</g, '&lt;')
           .replace(/>/g, '&gt;')
           .replace(/"/g, '&quot;');
+      }
+
+      function deepClone(obj) {
+        return obj ? JSON.parse(JSON.stringify(obj)) : obj;
+      }
+
+      function formatInlineMarkdown(text) {
+        return escapeHtml(text).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      }
+
+      function renderFormattedDescription(container, rawText, fallbackText) {
+        container.innerHTML = '';
+        const cleaned = String(rawText || '').replace(/\r\n/g, '\n').trim();
+        if (!cleaned) {
+          const p = document.createElement('p');
+          p.className = 'cvf-muted';
+          p.textContent = fallbackText || 'Brak pełnego opisu oferty.';
+          container.appendChild(p);
+          return;
+        }
+
+        const lines = cleaned.split('\n');
+        let currentList = null;
+        let paraLines = [];
+
+        function flushPara() {
+          if (!paraLines.length) return;
+          const p = document.createElement('p');
+          p.innerHTML = formatInlineMarkdown(paraLines.join(' '));
+          container.appendChild(p);
+          paraLines = [];
+        }
+
+        function flushList() {
+          if (!currentList) return;
+          container.appendChild(currentList);
+          currentList = null;
+        }
+
+        const bulletRe = /^\s*(?:[-*•▪●◦–—]|\d+[.)])\s+(.+)$/;
+        const mdHeadingRe = /^#{1,6}\s+(.+)$/;
+        const boldHeadingRe = /^\*\*([^*]{2,90})\*\*:?$/;
+        const colonHeadingRe = /^[A-ZĄĆĘŁŃÓŚŹŻ][^.!?;]{2,72}:$/;
+
+        for (let i = 0; i < lines.length; i += 1) {
+          const rawLine = lines[i];
+          const trimmed = rawLine.trim();
+
+          if (!trimmed) {
+            flushPara();
+            flushList();
+            continue;
+          }
+
+          if (/^[-*_]{3,}$/.test(trimmed)) {
+            flushPara();
+            flushList();
+            continue;
+          }
+
+          const mdHeading = trimmed.match(mdHeadingRe);
+          if (mdHeading) {
+            flushPara();
+            flushList();
+            const h4 = document.createElement('h4');
+            h4.innerHTML = formatInlineMarkdown(mdHeading[1].replace(/\*\*/g, '').trim());
+            container.appendChild(h4);
+            continue;
+          }
+
+          const boldHeading = trimmed.match(boldHeadingRe);
+          if (boldHeading && !trimmed.includes('**', 2 + boldHeading[1].length + 2)) {
+            flushPara();
+            flushList();
+            const h4 = document.createElement('h4');
+            h4.textContent = boldHeading[1].trim();
+            container.appendChild(h4);
+            continue;
+          }
+
+          const bullet = rawLine.match(bulletRe);
+          if (bullet) {
+            flushPara();
+            if (!currentList) {
+              currentList = document.createElement('ul');
+            }
+            const li = document.createElement('li');
+            li.innerHTML = formatInlineMarkdown(bullet[1].trim());
+            currentList.appendChild(li);
+            continue;
+          }
+
+          if (colonHeadingRe.test(trimmed) && paraLines.length === 0) {
+            flushList();
+            const h4 = document.createElement('h4');
+            h4.textContent = trimmed.slice(0, -1).trim();
+            container.appendChild(h4);
+            continue;
+          }
+
+          flushList();
+          paraLines.push(trimmed);
+        }
+
+        flushPara();
+        flushList();
+      }
+
+      function getOfferApplyHref(offer) {
+        if (!offer || !offer.id || !offer.url) return '';
+        return '/api/offers/' + encodeURIComponent(String(offer.id)) + '/apply';
+      }
+
+      function buildOfferMetaLine(offer) {
+        if (!offer) return '';
+        const parts = [];
+        if (offer.company) parts.push(offer.company);
+        if (offer.city) parts.push(offer.city);
+        if (offer.work_mode) parts.push(offer.work_mode);
+        if (offer.seniority && offer.seniority !== 'Unspecified') parts.push(offer.seniority);
+        if (offer.salary && offer.salary !== 'Widełki niepodane') parts.push(offer.salary);
+        if (offer.source) parts.push(offer.source);
+        return parts.join(' · ');
+      }
+
+      function renderAllSkillChips(container, matchedSkills, missingSkills, fallbackKeywords) {
+        container.innerHTML = '';
+        const hits = Array.isArray(matchedSkills) ? matchedSkills : [];
+        const misses = Array.isArray(missingSkills) ? missingSkills : [];
+        const items = [];
+        hits.forEach(function (s) { items.push({ name: s, hit: true }); });
+        misses.forEach(function (s) { items.push({ name: s, hit: false }); });
+        if (items.length === 0 && Array.isArray(fallbackKeywords)) {
+          fallbackKeywords.forEach(function (s) { items.push({ name: s, hit: false }); });
+        }
+        container.classList.toggle('hidden', items.length === 0);
+        items.forEach(function (p) {
+          const span = document.createElement('span');
+          span.className = (p.hit ? 'cvf-skill-hit' : 'cvf-skill-miss') +
+            ' rounded-full px-2.5 py-0.5 text-xs font-medium';
+          span.textContent = p.name;
+          container.appendChild(span);
+        });
       }
 
       function normalizeText(str) {
@@ -1602,6 +2125,16 @@
 
           renderMatchedOffers(forceStagger);
           setupOffersObserver();
+          if (state.rightStage === 'offer' && state.selectedPoolOffer) {
+            const refreshed = state.matchedOffers.find(function (m) {
+              return m && m.offer && m.offer.id === state.selectedPoolOffer.id;
+            });
+            if (refreshed) {
+              state.selectedOfferItem = refreshed;
+              state.selectedPoolOffer = refreshed.offer;
+              renderOfferDetail(refreshed);
+            }
+          }
         } catch (err) {
           if (err && err.name === 'AbortError') return;
           if (seq !== state.matchRequestSeq) return;
@@ -1903,8 +2436,11 @@
       function createOfferRowElement(item, staggerIdx, shouldStagger) {
         const offer = item.offer;
         const row = document.createElement('div');
-        row.className = 'cvf-offer-row rounded-2xl px-5 py-4 grid grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1.25fr)_auto_auto_auto] xl:items-center gap-3.5' +
+        row.className = 'cvf-offer-row rounded-2xl px-5 py-4 grid grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1.25fr)_auto_auto_auto] xl:items-center gap-3.5 cursor-pointer' +
           (shouldStagger ? ' cvf-row-stagger' : '');
+        row.setAttribute('role', 'button');
+        row.setAttribute('tabindex', '0');
+        row.setAttribute('aria-label', 'Zobacz szczegóły oferty: ' + (offer.title || 'Oferta'));
         if (shouldStagger) {
           row.style.animationDelay = (Math.min(staggerIdx, 9) * 50) + 'ms';
         }
@@ -1944,14 +2480,144 @@
             '<button type="button" data-gen-offer="' + escapeHtml(String(offer.id)) + '" class="cvf-btn-primary rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer">Generuj CV</button>' +
           '</div>';
 
+        row.addEventListener('click', function (e) {
+          if (e.target && e.target.closest('[data-gen-offer]')) return;
+          openOfferDetail(item);
+        });
+
+        row.addEventListener('keydown', function (e) {
+          if (e.target !== row) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openOfferDetail(item);
+          }
+        });
+
         const genBtn = row.querySelector('[data-gen-offer]');
-        genBtn.addEventListener('click', function () {
+        genBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
           state.activeOfferSource = 'pool';
+          state.selectedOfferItem = item;
           state.selectedPoolOffer = offer;
+          state.returnStageOnError = 'browse';
           startGenerationRun();
         });
 
         return row;
+      }
+
+      function renderOfferDetail(item) {
+        if (!item || !item.offer) return;
+        const offer = item.offer;
+        els.offerDetailTitle.textContent = offer.title || 'Oferta pracy';
+        els.offerDetailMeta.textContent = buildOfferMetaLine(offer);
+
+        const pct = Number(item.match_pct || 0);
+        const pctClass = pct >= 60 ? 'cvf-match-high' : 'cvf-match-mid';
+        els.offerDetailMatchPct.className = pctClass + ' cvf-mono text-xs font-semibold px-3 py-1 rounded-full tabular-nums whitespace-nowrap shrink-0';
+        els.offerDetailMatchPct.textContent = pct + '% dopasowania';
+
+        renderAllSkillChips(
+          els.offerDetailSkillsWrap,
+          item.matched_skills,
+          item.missing_skills,
+          offer.keywords
+        );
+
+        renderFormattedDescription(
+          els.offerDetailDescription,
+          offer.description,
+          'Brak pełnego opisu dla tej oferty — kliknij „Otwórz ofertę ↗”, aby przejść do oryginału.'
+        );
+
+        const applyHref = getOfferApplyHref(offer);
+        [els.offerDetailApplyLink, els.offerDetailBottomApplyLink].forEach(function (linkEl) {
+          if (applyHref) {
+            linkEl.href = applyHref;
+            linkEl.classList.remove('hidden');
+          } else {
+            linkEl.href = '#';
+            linkEl.classList.add('hidden');
+          }
+        });
+      }
+
+      function openOfferDetail(item) {
+        if (!item || !item.offer) return;
+        state.selectedOfferItem = item;
+        state.selectedPoolOffer = item.offer;
+        state.activeOfferSource = 'pool';
+        renderOfferDetail(item);
+        state.rightStage = 'offer';
+        renderRightStage();
+        renderLangButtons();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+
+      function renderResultOfferPreview() {
+        if (state.activeOfferSource === 'pool' && state.selectedPoolOffer) {
+          const offer = state.selectedPoolOffer;
+          const item = state.selectedOfferItem;
+          els.resultOfferTitle.textContent = offer.title || 'Oferta pracy';
+          els.resultOfferMeta.textContent = buildOfferMetaLine(offer);
+
+          if (item && typeof item.match_pct === 'number') {
+            const pctClass = item.match_pct >= 60 ? 'cvf-match-high' : 'cvf-match-mid';
+            els.resultOfferMatchPct.className = pctClass + ' cvf-mono text-xs font-semibold px-2.5 py-0.5 rounded-full tabular-nums whitespace-nowrap shrink-0';
+            els.resultOfferMatchPct.textContent = item.match_pct + '%';
+            els.resultOfferMatchPct.classList.remove('hidden');
+            renderAllSkillChips(els.resultOfferSkills, item.matched_skills, item.missing_skills, offer.keywords);
+          } else {
+            els.resultOfferMatchPct.classList.add('hidden');
+            renderAllSkillChips(els.resultOfferSkills, [], [], offer.keywords);
+          }
+
+          renderFormattedDescription(
+            els.resultOfferDescription,
+            offer.description,
+            'Brak pełnego opisu dla tej oferty — kliknij „Otwórz ofertę ↗”, aby otworzyć ją w portalu źródłowym.'
+          );
+
+          const applyHref = getOfferApplyHref(offer);
+          if (applyHref) {
+            els.resultOfferApplyLink.href = applyHref;
+            els.resultOfferApplyLink.classList.remove('hidden');
+          } else {
+            els.resultOfferApplyLink.href = '#';
+            els.resultOfferApplyLink.classList.add('hidden');
+          }
+          return;
+        }
+
+        // Custom pasted offer
+        const raw = (state.offerText || '').trim();
+        const rawLines = raw ? raw.replace(/\r\n/g, '\n').split('\n') : [];
+        let title = 'Wklejona oferta pracy';
+        let body = raw;
+        if (rawLines.length > 0 && rawLines[0].trim().length > 0 && rawLines[0].trim().length <= 115) {
+          title = rawLines[0].trim().replace(/^#+\s*/, '');
+          body = rawLines.slice(1).join('\n').trim() || raw;
+        }
+        els.resultOfferTitle.textContent = title;
+        els.resultOfferMeta.textContent = 'Własna oferta · podgląd referencyjny';
+        els.resultOfferMatchPct.classList.add('hidden');
+        els.resultOfferSkills.innerHTML = '';
+        els.resultOfferSkills.classList.add('hidden');
+        els.resultOfferApplyLink.href = '#';
+        els.resultOfferApplyLink.classList.add('hidden');
+        renderFormattedDescription(els.resultOfferDescription, body, 'Brak treści oferty.');
+      }
+
+      function renderMobileResultTab() {
+        const showOffer = state.mobileResultTab === 'offer';
+        els.btnMobileTabOffer.setAttribute('aria-selected', String(showOffer));
+        els.btnMobileTabCv.setAttribute('aria-selected', String(!showOffer));
+        els.btnMobileTabOffer.classList.toggle('cvf-lang-btn-active', showOffer);
+        els.btnMobileTabCv.classList.toggle('cvf-lang-btn-active', !showOffer);
+
+        els.resultOfferColumn.classList.toggle('hidden', !showOffer);
+        els.resultCvColumn.classList.toggle('hidden', showOffer);
+        els.resultCvColumn.classList.add('lg:block');
       }
 
       function appendMatchedOffers(newItems) {
@@ -2024,7 +2690,10 @@
       }
 
       function renderRightStage() {
+        const isStudio = state.appStage === 'workspace' && state.rightStage === 'result';
+        els.appMain.classList.toggle('cvf-stage-studio', isStudio);
         els.rightStateBrowse.classList.toggle('hidden', state.rightStage !== 'browse');
+        els.rightStateOffer.classList.toggle('hidden', state.rightStage !== 'offer');
         els.rightStateRunning.classList.toggle('hidden', state.rightStage !== 'running');
         els.rightStateResult.classList.toggle('hidden', state.rightStage !== 'result');
       }
@@ -2052,7 +2721,69 @@
         els.validationAlert.classList.remove('hidden');
       }
 
-      function createAtsEntryElement(entry) {
+      function cleanEditableText(el) {
+        return (el.textContent || '').replace(/\u00A0/g, ' ').replace(/\s*\n+\s*/g, ' ').trim();
+      }
+
+      function normalizeExternalUrl(raw) {
+        const trimmed = String(raw || '').trim();
+        if (!trimmed) return '';
+        if (/^https?:\/\//i.test(trimmed)) return trimmed.slice(0, 300);
+        if (/^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(trimmed)) {
+          return ('https://' + trimmed).slice(0, 300);
+        }
+        return trimmed.slice(0, 300);
+      }
+
+      function updateCvEditToolbar() {
+        const canSave = Boolean(state.cvDirty && state.lastRunId && !state.cvSaving);
+        const canReset = Boolean((state.cvDirty || state.cvHasSavedEdits) && state.originalCvResult && !state.cvSaving);
+        els.btnSaveCvEdits.classList.toggle('hidden', !canSave);
+        els.btnResetCvEdits.classList.toggle('hidden', !canReset);
+
+        if (state.cvSaving) {
+          els.cvEditStatus.textContent = 'Zapisywanie…';
+          els.cvEditStatus.className = 'text-xs text-[#B85628] font-medium';
+        } else if (state.cvDirty) {
+          els.cvEditStatus.textContent = 'Niezapisane zmiany';
+          els.cvEditStatus.className = 'text-xs text-[#B85628] font-medium';
+        } else if (state.cvHasSavedEdits) {
+          els.cvEditStatus.textContent = 'Zapisano · A4 ATS';
+          els.cvEditStatus.className = 'text-xs cvf-muted';
+        } else {
+          els.cvEditStatus.textContent = 'A4 · ATS';
+          els.cvEditStatus.className = 'text-xs cvf-muted';
+        }
+      }
+
+      function markCvDirty() {
+        state.cvDirty = true;
+        updateCvEditToolbar();
+      }
+
+      function makeEditableNode(tagName, text, options) {
+        const opts = options || {};
+        const el = document.createElement(tagName);
+        el.className = (opts.className ? opts.className + ' ' : '') + 'cvf-editable';
+        el.setAttribute('contenteditable', 'true');
+        if (opts.placeholder) el.setAttribute('data-placeholder', opts.placeholder);
+        if (opts.singleLine !== false) el.setAttribute('data-single-line', 'true');
+        if (opts.bulletMeta) {
+          el.setAttribute('data-bullet-section', opts.bulletMeta.section);
+          el.setAttribute('data-bullet-item', String(opts.bulletMeta.itemIdx));
+          el.setAttribute('data-bullet-idx', String(opts.bulletMeta.bulletIdx));
+        }
+        el.textContent = text || '';
+        el.addEventListener('input', function () {
+          if (typeof opts.onChange === 'function') {
+            opts.onChange(cleanEditableText(el));
+          }
+          markCvDirty();
+        });
+        return el;
+      }
+
+      function createEditableAtsEntry(cfg) {
         const wrapper = document.createElement('div');
         wrapper.className = 'ats-item';
 
@@ -2060,51 +2791,138 @@
         row.className = 'ats-row';
 
         const left = document.createElement('p');
-        left.innerHTML = '<strong>' + escapeHtml(entry.primary) + '</strong>' +
-          (entry.secondary ? escapeHtml(' · ' + entry.secondary) : '');
+        left.appendChild(makeEditableNode('strong', cfg.primary, {
+          placeholder: cfg.primaryPlaceholder || 'Tytuł',
+          onChange: cfg.onPrimaryChange
+        }));
+
+        if (cfg.secondaryParts && cfg.secondaryParts.length) {
+          left.appendChild(document.createTextNode(' · '));
+          cfg.secondaryParts.forEach(function (part, pIdx) {
+            if (pIdx > 0) {
+              left.appendChild(document.createTextNode(', '));
+            }
+            left.appendChild(makeEditableNode('span', part.value, {
+              placeholder: part.placeholder || '',
+              onChange: part.onChange
+            }));
+          });
+        }
         row.appendChild(left);
 
-        if (entry.note) {
-          const right = document.createElement('p');
-          right.className = 'ats-when';
-          right.textContent = entry.note;
+        if (cfg.note !== undefined) {
+          const right = makeEditableNode('p', cfg.note, {
+            className: 'ats-when',
+            placeholder: cfg.notePlaceholder || 'Daty',
+            onChange: cfg.onNoteChange
+          });
           row.appendChild(right);
         }
 
         wrapper.appendChild(row);
 
-        if (entry.bullets && entry.bullets.length) {
-          const ul = document.createElement('ul');
-          entry.bullets.forEach(function (b) {
-            const li = document.createElement('li');
-            li.textContent = b;
-            ul.appendChild(li);
+        if (cfg.allowBullets) {
+          const bullets = cfg.bullets || [];
+          if (bullets.length > 0) {
+            const ul = document.createElement('ul');
+            bullets.forEach(function (b, bIdx) {
+              const li = document.createElement('li');
+              li.className = 'cvf-edit-li';
+
+              const span = makeEditableNode('span', b, {
+                placeholder: 'Opisz konkretny efekt lub wkład...',
+                bulletMeta: { section: cfg.sectionName, itemIdx: cfg.itemIdx, bulletIdx: bIdx },
+                onChange: function (val) {
+                  cfg.onBulletChange(bIdx, val);
+                }
+              });
+              li.appendChild(span);
+
+              const delBtn = document.createElement('button');
+              delBtn.type = 'button';
+              delBtn.className = 'cvf-inline-del cvf-no-print';
+              delBtn.setAttribute('aria-label', 'Usuń punkt');
+              delBtn.title = 'Usuń punkt';
+              delBtn.textContent = '×';
+              delBtn.addEventListener('click', function () {
+                cfg.onBulletDelete(bIdx);
+              });
+              li.appendChild(delBtn);
+
+              ul.appendChild(li);
+            });
+            wrapper.appendChild(ul);
+          }
+
+          const addBtn = document.createElement('button');
+          addBtn.type = 'button';
+          addBtn.className = 'cvf-inline-add cvf-no-print';
+          addBtn.textContent = cfg.isEn ? '+ Add bullet' : '+ Dodaj punkt';
+          addBtn.addEventListener('click', function () {
+            cfg.onBulletAdd();
           });
-          wrapper.appendChild(ul);
+          wrapper.appendChild(addBtn);
         }
 
         return wrapper;
       }
 
+      function focusEditableBullet(sectionName, itemIdx, bulletIdx) {
+        const selector =
+          '[data-bullet-section="' + sectionName + '"]' +
+          '[data-bullet-item="' + itemIdx + '"]' +
+          '[data-bullet-idx="' + bulletIdx + '"]';
+        const target = els.cvA4Sheet.querySelector(selector);
+        if (target) {
+          target.focus();
+        }
+      }
+
       function renderCvFromApiResult(cv) {
         if (!cv) return;
         const isEn = cv.language === 'en';
-        const basics = cv.basics || {};
+        if (!cv.basics) cv.basics = { name: '', email: '', phone: null, location: null, links: [] };
+        const basics = cv.basics;
 
         els.cvPreviewName.textContent = basics.name || '';
         els.cvPreviewHeadline.textContent = cv.headline || '';
 
-        const contactItems = [];
-        if (basics.location) contactItems.push(basics.location);
-        if (basics.email) contactItems.push(basics.email);
-        if (basics.phone) contactItems.push(basics.phone);
+        // Contact items (each individually editable)
+        els.cvPreviewContact.innerHTML = '';
+        const contactNodes = [];
+        if (basics.location) {
+          contactNodes.push(makeEditableNode('span', basics.location, {
+            placeholder: 'Lokalizacja',
+            onChange: function (val) { basics.location = val || null; }
+          }));
+        }
+        if (basics.email) {
+          contactNodes.push(makeEditableNode('span', basics.email, {
+            placeholder: 'Email',
+            onChange: function (val) { basics.email = val; }
+          }));
+        }
+        if (basics.phone) {
+          contactNodes.push(makeEditableNode('span', basics.phone, {
+            placeholder: 'Telefon',
+            onChange: function (val) { basics.phone = val || null; }
+          }));
+        }
         (basics.links || []).forEach(function (lnk) {
-          if (lnk && lnk.url) contactItems.push(displayUrl(lnk.url));
+          if (lnk && lnk.url) {
+            contactNodes.push(makeEditableNode('span', displayUrl(lnk.url), {
+              placeholder: 'Link',
+              onChange: function (val) {
+                lnk.url = normalizeExternalUrl(val);
+              }
+            }));
+          }
         });
-        els.cvPreviewContact.classList.toggle('hidden', contactItems.length === 0);
-        els.cvPreviewContact.innerHTML = contactItems.map(function (item) {
-          return '<span>' + escapeHtml(item) + '</span>';
-        }).join(' · ');
+        els.cvPreviewContact.classList.toggle('hidden', contactNodes.length === 0);
+        contactNodes.forEach(function (node, idx) {
+          if (idx > 0) els.cvPreviewContact.appendChild(document.createTextNode(' · '));
+          els.cvPreviewContact.appendChild(node);
+        });
 
         els.cvHeadingSummary.textContent = isEn ? 'Summary' : 'Podsumowanie';
         els.cvHeadingSkills.textContent = isEn ? 'Skills' : 'Umiejętności';
@@ -2112,16 +2930,50 @@
         els.cvHeadingProjects.textContent = isEn ? 'Projects' : 'Projekty';
         els.cvHeadingEducation.textContent = isEn ? 'Education' : 'Edukacja';
         els.cvHeadingLanguages.textContent = isEn ? 'Languages' : 'Języki';
+        els.btnAddSkillGroup.textContent = isEn ? '+ Add skill group' : '+ Dodaj kategorię';
 
         els.cvPreviewSummary.textContent = cv.summary || '';
 
-        // Skills (plain comma-separated ATS lines)
-        const skillGroups = cv.skills || [];
-        els.cvSkillsBlock.classList.toggle('hidden', skillGroups.length === 0);
+        // Skills (editable group name + comma-separated skills)
+        if (!Array.isArray(cv.skills)) cv.skills = [];
+        els.cvSkillsBlock.classList.remove('hidden');
         els.cvPreviewSkills.innerHTML = '';
-        skillGroups.forEach(function (group) {
+        cv.skills.forEach(function (group, gIdx) {
           const p = document.createElement('p');
-          p.innerHTML = '<strong>' + escapeHtml(group.name) + ':</strong> ' + escapeHtml((group.skills || []).join(', '));
+          p.className = 'cvf-edit-skill-row';
+
+          const nameNode = makeEditableNode('strong', group.name || '', {
+            placeholder: isEn ? 'Category' : 'Kategoria',
+            onChange: function (val) { group.name = val; }
+          });
+          nameNode.setAttribute('data-skill-group-name', String(gIdx));
+          p.appendChild(nameNode);
+          p.appendChild(document.createTextNode(': '));
+
+          const listNode = makeEditableNode('span', (group.skills || []).join(', '), {
+            placeholder: 'React, TypeScript, Python...',
+            onChange: function (val) {
+              group.skills = val
+                .split(',')
+                .map(function (s) { return s.trim(); })
+                .filter(Boolean);
+            }
+          });
+          p.appendChild(listNode);
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'cvf-inline-del cvf-no-print';
+          delBtn.setAttribute('aria-label', 'Usuń kategorię');
+          delBtn.title = 'Usuń kategorię';
+          delBtn.textContent = '×';
+          delBtn.addEventListener('click', function () {
+            cv.skills.splice(gIdx, 1);
+            markCvDirty();
+            renderCvFromApiResult(cv);
+          });
+          p.appendChild(delBtn);
+
           els.cvPreviewSkills.appendChild(p);
         });
 
@@ -2129,12 +2981,53 @@
         const expItems = cv.experience || [];
         els.cvExperienceBlock.classList.toggle('hidden', expItems.length === 0);
         els.cvPreviewExperience.innerHTML = '';
-        expItems.forEach(function (job) {
-          els.cvPreviewExperience.appendChild(createAtsEntryElement({
+        expItems.forEach(function (job, eIdx) {
+          if (!Array.isArray(job.highlights)) job.highlights = [];
+          const secondaryParts = [];
+          if (job.company) {
+            secondaryParts.push({
+              value: job.company,
+              placeholder: isEn ? 'Company' : 'Firma',
+              onChange: function (val) { job.company = val; }
+            });
+          }
+          if (job.location) {
+            secondaryParts.push({
+              value: job.location,
+              placeholder: isEn ? 'Location' : 'Miasto',
+              onChange: function (val) { job.location = val || null; }
+            });
+          }
+
+          els.cvPreviewExperience.appendChild(createEditableAtsEntry({
             primary: job.role,
-            secondary: [job.company, job.location].filter(Boolean).join(', '),
+            primaryPlaceholder: isEn ? 'Role' : 'Stanowisko',
+            onPrimaryChange: function (val) { job.role = val; },
+            secondaryParts: secondaryParts,
             note: formatDateRange(job, isEn),
-            bullets: job.highlights || []
+            notePlaceholder: isEn ? 'Dates' : 'Daty',
+            onNoteChange: function (val) { job.dates_display = val || null; },
+            allowBullets: true,
+            sectionName: 'experience',
+            itemIdx: eIdx,
+            isEn: isEn,
+            bullets: job.highlights,
+            onBulletChange: function (bIdx, val) { job.highlights[bIdx] = val; },
+            onBulletDelete: function (bIdx) {
+              job.highlights.splice(bIdx, 1);
+              markCvDirty();
+              renderCvFromApiResult(cv);
+            },
+            onBulletAdd: function () {
+              if (job.highlights.length >= 15) {
+                showToast('Maksymalnie 15 punktów na jedną pozycję.');
+                return;
+              }
+              job.highlights.push('');
+              markCvDirty();
+              renderCvFromApiResult(cv);
+              focusEditableBullet('experience', eIdx, job.highlights.length - 1);
+            }
           }));
         });
 
@@ -2142,12 +3035,57 @@
         const projItems = cv.projects || [];
         els.cvProjectsBlock.classList.toggle('hidden', projItems.length === 0);
         els.cvPreviewProjects.innerHTML = '';
-        projItems.forEach(function (proj) {
-          els.cvPreviewProjects.appendChild(createAtsEntryElement({
+        projItems.forEach(function (proj, pIdx) {
+          if (!Array.isArray(proj.highlights)) proj.highlights = [];
+          const hadUrl = Boolean(proj.url);
+          const secondaryParts = proj.description
+            ? [{
+                value: proj.description,
+                placeholder: isEn ? 'Short description' : 'Krótki opis',
+                onChange: function (val) { proj.description = val; }
+              }]
+            : [];
+
+          els.cvPreviewProjects.appendChild(createEditableAtsEntry({
             primary: proj.name,
-            secondary: proj.description || '',
+            primaryPlaceholder: isEn ? 'Project name' : 'Nazwa projektu',
+            onPrimaryChange: function (val) { proj.name = val; },
+            secondaryParts: secondaryParts,
             note: proj.url ? displayUrl(proj.url) : (proj.dates || ''),
-            bullets: proj.highlights || []
+            notePlaceholder: isEn ? 'Link / year' : 'Link / rok',
+            onNoteChange: function (val) {
+              const cleaned = val.trim();
+              if (!cleaned) {
+                proj.url = null;
+                proj.dates = null;
+              } else if (hadUrl || /^(?:https?:\/\/|[a-z0-9-]+\.[a-z]{2,}\/)/i.test(cleaned)) {
+                proj.url = normalizeExternalUrl(cleaned);
+              } else {
+                proj.url = null;
+                proj.dates = cleaned;
+              }
+            },
+            allowBullets: true,
+            sectionName: 'projects',
+            itemIdx: pIdx,
+            isEn: isEn,
+            bullets: proj.highlights,
+            onBulletChange: function (bIdx, val) { proj.highlights[bIdx] = val; },
+            onBulletDelete: function (bIdx) {
+              proj.highlights.splice(bIdx, 1);
+              markCvDirty();
+              renderCvFromApiResult(cv);
+            },
+            onBulletAdd: function () {
+              if (proj.highlights.length >= 15) {
+                showToast('Maksymalnie 15 punktów na projekt.');
+                return;
+              }
+              proj.highlights.push('');
+              markCvDirty();
+              renderCvFromApiResult(cv);
+              focusEditableBullet('projects', pIdx, proj.highlights.length - 1);
+            }
           }));
         });
 
@@ -2156,27 +3094,241 @@
         els.cvEducationBlock.classList.toggle('hidden', eduItems.length === 0);
         els.cvPreviewEducation.innerHTML = '';
         eduItems.forEach(function (edu) {
-          els.cvPreviewEducation.appendChild(createAtsEntryElement({
+          const secondaryParts = [];
+          if (edu.degree) {
+            secondaryParts.push({
+              value: edu.degree,
+              placeholder: isEn ? 'Degree' : 'Tytuł',
+              onChange: function (val) { edu.degree = val; }
+            });
+          }
+          if (edu.field) {
+            secondaryParts.push({
+              value: edu.field,
+              placeholder: isEn ? 'Field' : 'Kierunek',
+              onChange: function (val) { edu.field = val || null; }
+            });
+          }
+          els.cvPreviewEducation.appendChild(createEditableAtsEntry({
             primary: edu.institution,
-            secondary: [edu.degree, edu.field].filter(Boolean).join(', '),
+            primaryPlaceholder: isEn ? 'Institution' : 'Uczelnia',
+            onPrimaryChange: function (val) { edu.institution = val; },
+            secondaryParts: secondaryParts,
             note: formatDateRange(edu, isEn),
-            bullets: []
+            notePlaceholder: isEn ? 'Dates' : 'Daty',
+            onNoteChange: function (val) { edu.dates_display = val || null; },
+            allowBullets: false
           }));
         });
 
         // Languages
         const langItems = cv.languages || [];
         els.cvLanguagesBlock.classList.toggle('hidden', langItems.length === 0);
-        els.cvPreviewLanguages.innerHTML = langItems.map(function (l) {
-          return '<span>' + escapeHtml(l.name + ' (' + l.level + ')') + '</span>';
-        }).join(' · ');
+        els.cvPreviewLanguages.innerHTML = '';
+        langItems.forEach(function (l, lIdx) {
+          if (lIdx > 0) els.cvPreviewLanguages.appendChild(document.createTextNode(' · '));
+          els.cvPreviewLanguages.appendChild(makeEditableNode('span', l.name + ' (' + l.level + ')', {
+            placeholder: 'Język (poziom)',
+            onChange: function (val) {
+              const m = val.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+              if (m) {
+                l.name = m[1].trim();
+                l.level = m[2].trim();
+              } else if (val) {
+                l.name = val;
+              } else {
+                l.name = '';
+                l.level = '';
+              }
+            }
+          }));
+        });
 
         // Optional consent footer
         if (cv.consent) {
           els.cvConsentBlock.textContent = cv.consent;
           els.cvConsentBlock.classList.remove('hidden');
+          els.btnAddConsent.classList.add('hidden');
         } else {
+          els.cvConsentBlock.textContent = '';
           els.cvConsentBlock.classList.add('hidden');
+          els.btnAddConsent.textContent = isEn ? '+ Add GDPR clause' : '+ Dodaj klauzulę RODO';
+          els.btnAddConsent.classList.remove('hidden');
+        }
+      }
+
+      function sanitizeEditedCv(rawCv) {
+        const cv = deepClone(rawCv || {});
+        const orig = state.originalCvResult || {};
+        const origBasics = orig.basics || {};
+        const basics = cv.basics || {};
+
+        const cleanLinks = (Array.isArray(basics.links) ? basics.links : [])
+          .filter(function (lnk) { return lnk && String(lnk.url || '').trim().length > 0; })
+          .slice(0, 10)
+          .map(function (lnk) {
+            return {
+              label: String(lnk.label || '').trim().slice(0, 60),
+              url: normalizeExternalUrl(lnk.url)
+            };
+          });
+
+        const cleanSkills = (Array.isArray(cv.skills) ? cv.skills : [])
+          .map(function (g) {
+            const name = String((g && g.name) || '').trim().slice(0, 120);
+            const skills = (Array.isArray(g && g.skills) ? g.skills : [])
+              .map(function (s) { return String(s || '').trim().slice(0, 64); })
+              .filter(Boolean)
+              .slice(0, 60);
+            return { name: name, skills: skills };
+          })
+          .filter(function (g) { return g.name.length > 0 && g.skills.length > 0; })
+          .slice(0, 12);
+
+        const cleanExperience = (Array.isArray(cv.experience) ? cv.experience : [])
+          .map(function (job, idx) {
+            return {
+              id: String((job && job.id) || ('exp_' + idx)).trim().slice(0, 64) || ('exp_' + idx),
+              role: String((job && job.role) || '').trim().slice(0, 160),
+              company: String((job && job.company) || '').trim().slice(0, 140),
+              location: job && job.location ? String(job.location).trim().slice(0, 120) : null,
+              start: String((job && job.start) || '').trim().slice(0, 32),
+              end: job && job.end ? String(job.end).trim().slice(0, 32) : null,
+              dates_display: job && job.dates_display ? String(job.dates_display).trim().slice(0, 60) : null,
+              highlights: (Array.isArray(job && job.highlights) ? job.highlights : [])
+                .map(function (h) { return String(h || '').trim().slice(0, 400); })
+                .filter(Boolean)
+                .slice(0, 15),
+              highlights_en: []
+            };
+          })
+          .filter(function (job) { return job.role.length > 0; })
+          .slice(0, 25);
+
+        const cleanProjects = (Array.isArray(cv.projects) ? cv.projects : [])
+          .map(function (proj, idx) {
+            return {
+              id: String((proj && proj.id) || ('proj_' + idx)).trim().slice(0, 64) || ('proj_' + idx),
+              name: String((proj && proj.name) || '').trim().slice(0, 160),
+              description: String((proj && proj.description) || '').trim().slice(0, 300),
+              description_en: null,
+              url: proj && proj.url ? normalizeExternalUrl(proj.url) : null,
+              dates: proj && proj.dates ? String(proj.dates).trim().slice(0, 60) : null,
+              highlights: (Array.isArray(proj && proj.highlights) ? proj.highlights : [])
+                .map(function (h) { return String(h || '').trim().slice(0, 400); })
+                .filter(Boolean)
+                .slice(0, 15),
+              highlights_en: []
+            };
+          })
+          .filter(function (proj) { return proj.name.length > 0; })
+          .slice(0, 20);
+
+        const cleanEducation = (Array.isArray(cv.education) ? cv.education : [])
+          .map(function (edu) {
+            return {
+              institution: String((edu && edu.institution) || '').trim().slice(0, 200),
+              institution_en: null,
+              degree: String((edu && edu.degree) || '').trim().slice(0, 120),
+              degree_en: null,
+              field: edu && edu.field ? String(edu.field).trim().slice(0, 160) : null,
+              field_en: null,
+              start: String((edu && edu.start) || '').trim().slice(0, 32),
+              end: edu && edu.end ? String(edu.end).trim().slice(0, 32) : null,
+              dates_display: edu && edu.dates_display ? String(edu.dates_display).trim().slice(0, 60) : null
+            };
+          })
+          .filter(function (edu) { return edu.institution.length > 0; })
+          .slice(0, 10);
+
+        const cleanLanguages = (Array.isArray(cv.languages) ? cv.languages : [])
+          .map(function (l) {
+            return {
+              name: String((l && l.name) || '').trim().slice(0, 64),
+              level: String((l && l.level) || '').trim().slice(0, 64) || '—',
+              name_en: null,
+              level_en: null
+            };
+          })
+          .filter(function (l) { return l.name.length > 0; })
+          .slice(0, 10);
+
+        const consentText = cv.consent ? String(cv.consent).trim().slice(0, 600) : null;
+
+        return {
+          language: cv.language === 'en' ? 'en' : 'pl',
+          basics: {
+            name: (String(basics.name || '').trim() || String(origBasics.name || 'Kandydat')).slice(0, 160),
+            email: String(basics.email || '').trim().slice(0, 160),
+            phone: basics.phone ? String(basics.phone).trim().slice(0, 40) : null,
+            location: basics.location ? String(basics.location).trim().slice(0, 120) : null,
+            links: cleanLinks
+          },
+          headline: String(cv.headline || '').trim().slice(0, 240),
+          summary: String(cv.summary || '').trim().slice(0, 3000),
+          skills: cleanSkills,
+          experience: cleanExperience,
+          projects: cleanProjects,
+          education: cleanEducation,
+          languages: cleanLanguages,
+          consent: consentText || null
+        };
+      }
+
+      async function saveEditedCvIfNeeded(force, options) {
+        const opts = options || {};
+        if (!state.lastRunId || !state.editedCv) return true;
+        if (!force && !state.cvDirty) return true;
+        if (state.cvSaving) return false;
+
+        state.cvSaving = true;
+        updateCvEditToolbar();
+
+        try {
+          const cleanCv = sanitizeEditedCv(state.editedCv);
+          const res = await fetch('/api/cv/' + encodeURIComponent(state.lastRunId), {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ cv: cleanCv })
+          });
+
+          if (!res.ok) {
+            let errMsg = formatRateLimitMessage(res, 'Nie udało się zapisać zmian w CV (HTTP ' + res.status + ').');
+            if (res.status !== 429) {
+              try {
+                const errJson = await res.json();
+                if (errJson && typeof errJson.detail === 'string') errMsg = errJson.detail;
+              } catch (_) {}
+            }
+            showToast(errMsg);
+            return false;
+          }
+
+          const data = await res.json();
+          state.lastCvResult = data.cv;
+          state.editedCv = deepClone(data.cv);
+          state.cvDirty = false;
+          state.cvHasSavedEdits = opts.markReset ? false : true;
+          renderCvFromApiResult(state.editedCv);
+
+          if (data.fits_one_page === false) {
+            els.cvWarningBanner.textContent =
+              'Po edycji CV może przekraczać 1 stronę A4 — skróć 1–2 punkty, jeśli zależy Ci na idealnej 1 stronie.';
+            els.cvWarningBanner.classList.remove('hidden');
+          } else {
+            els.cvWarningBanner.classList.add('hidden');
+          }
+
+          if (opts.showSavedToast) {
+            showToast('Zapisano zmiany w CV.');
+          }
+          return true;
+        } catch (_) {
+          showToast('Brak połączenia podczas zapisywania zmian.');
+          return false;
+        } finally {
+          state.cvSaving = false;
+          updateCvEditToolbar();
         }
       }
 
@@ -2263,10 +3415,12 @@
         state.pdfStage = 'empty';
         state.rightStage = 'browse';
         state.rightMode = 'offers';
+        state.returnStageOnError = 'browse';
         state.offersRevealed = false;
         state.activeExample = null;
         state.activeOfferSource = 'pool';
         state.selectedPoolOffer = null;
+        state.selectedOfferItem = null;
         state.matchedOffers = [];
         state.matchedOfferIds = new Set();
         state.offersOffset = 0;
@@ -2278,6 +3432,12 @@
         state.offersQuerySnapshot = null;
         state.lastRunId = null;
         state.lastCvResult = null;
+        state.originalCvResult = null;
+        state.editedCv = null;
+        state.cvDirty = false;
+        state.cvHasSavedEdits = false;
+        state.cvSaving = false;
+        state.mobileResultTab = 'cv';
         state.offerText = '';
         state.usingCustomExperienceText = false;
         state.profile = {
@@ -2305,7 +3465,7 @@
         renderExamplePills();
         renderOfferMeta();
 
-        els.appMain.classList.remove('cvf-stage-workspace');
+        els.appMain.classList.remove('cvf-stage-workspace', 'cvf-stage-studio');
         els.appMain.classList.add('cvf-stage-start');
         els.rightPane.classList.remove('cvf-pane-enter');
 
@@ -2469,10 +3629,20 @@
 
           state.lastRunId = finalData.runId;
           state.lastCvResult = finalData.cv;
-          renderCvFromApiResult(finalData.cv);
+          state.originalCvResult = deepClone(finalData.cv);
+          state.editedCv = deepClone(finalData.cv);
+          state.cvDirty = false;
+          state.cvHasSavedEdits = false;
+          state.mobileResultTab = 'cv';
+
+          renderResultOfferPreview();
+          renderCvFromApiResult(state.editedCv);
+          updateCvEditToolbar();
+          renderMobileResultTab();
+
           if (finalData.verified === false || finalData.fitsOnePage === false) {
             els.cvWarningBanner.textContent = !finalData.fitsOnePage
-              ? 'CV może nieznacznie przekraczać 1 stronę A4 — sprawdź układ przed wysłaniem.'
+              ? 'CV może nieznacznie przekraczać 1 stronę A4 — sprawdź układ lub skróć 1–2 punkty poniżej.'
               : 'Sprawdź wygenerowaną treść CV przed pobraniem PDF.';
             els.cvWarningBanner.classList.remove('hidden');
           } else {
@@ -2480,9 +3650,10 @@
           }
           state.rightStage = 'result';
           renderRightStage();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
         } catch (err) {
           if (err && err.name === 'AbortError') return;
-          state.rightStage = 'browse';
+          state.rightStage = state.returnStageOnError === 'offer' && state.selectedOfferItem ? 'offer' : 'browse';
           renderRightStage();
           showToast(err.message || 'Nie udało się wygenerować CV.');
         } finally {
@@ -2727,14 +3898,186 @@
       els.btnGenerateCv.addEventListener('click', function () {
         state.activeOfferSource = 'custom';
         state.selectedPoolOffer = null;
+        state.selectedOfferItem = null;
+        state.returnStageOnError = 'browse';
         startGenerationRun();
       });
+
+      els.btnOfferDetailBack.addEventListener('click', function () {
+        state.rightStage = 'browse';
+        renderRightStage();
+        renderRightMode();
+      });
+
+      function generateFromOfferDetail() {
+        if (!state.selectedPoolOffer) return;
+        state.activeOfferSource = 'pool';
+        state.returnStageOnError = 'offer';
+        startGenerationRun();
+      }
+
+      els.btnOfferDetailGenerate.addEventListener('click', generateFromOfferDetail);
+      els.btnOfferDetailGenerateBottom.addEventListener('click', generateFromOfferDetail);
 
       els.btnBackToOffers.addEventListener('click', function () {
         cancelActiveStream();
         state.rightStage = 'browse';
         renderRightStage();
         renderRightMode();
+      });
+
+      els.btnMobileTabOffer.addEventListener('click', function () {
+        state.mobileResultTab = 'offer';
+        renderMobileResultTab();
+      });
+
+      els.btnMobileTabCv.addEventListener('click', function () {
+        state.mobileResultTab = 'cv';
+        renderMobileResultTab();
+      });
+
+      els.btnSaveCvEdits.addEventListener('click', function () {
+        saveEditedCvIfNeeded(true, { showSavedToast: true });
+      });
+
+      els.btnResetCvEdits.addEventListener('click', async function () {
+        if (!state.originalCvResult) return;
+        state.editedCv = deepClone(state.originalCvResult);
+        renderCvFromApiResult(state.editedCv);
+        if (state.cvHasSavedEdits && state.lastRunId) {
+          state.cvDirty = true;
+          await saveEditedCvIfNeeded(true, { markReset: true });
+        } else {
+          state.cvDirty = false;
+          updateCvEditToolbar();
+        }
+        showToast('Przywrócono oryginalną wersję CV.');
+      });
+
+      els.cvPreviewName.addEventListener('input', function () {
+        if (!state.editedCv) return;
+        if (!state.editedCv.basics) state.editedCv.basics = { name: '', email: '', phone: null, location: null, links: [] };
+        state.editedCv.basics.name = cleanEditableText(els.cvPreviewName);
+        markCvDirty();
+      });
+
+      els.cvPreviewHeadline.addEventListener('input', function () {
+        if (!state.editedCv) return;
+        state.editedCv.headline = cleanEditableText(els.cvPreviewHeadline);
+        markCvDirty();
+      });
+
+      els.cvPreviewSummary.addEventListener('input', function () {
+        if (!state.editedCv) return;
+        state.editedCv.summary = cleanEditableText(els.cvPreviewSummary);
+        markCvDirty();
+      });
+
+      els.cvConsentBlock.addEventListener('input', function () {
+        if (!state.editedCv) return;
+        const val = cleanEditableText(els.cvConsentBlock);
+        state.editedCv.consent = val || null;
+        markCvDirty();
+      });
+
+      els.cvConsentBlock.addEventListener('blur', function () {
+        if (!state.editedCv) return;
+        if (!state.editedCv.consent) {
+          els.cvConsentBlock.classList.add('hidden');
+          els.btnAddConsent.classList.remove('hidden');
+        }
+      });
+
+      els.btnAddSkillGroup.addEventListener('click', function () {
+        if (!state.editedCv) return;
+        if (!Array.isArray(state.editedCv.skills)) state.editedCv.skills = [];
+        if (state.editedCv.skills.length >= 12) {
+          showToast('Maksymalnie 12 kategorii umiejętności.');
+          return;
+        }
+        const isEn = state.editedCv.language === 'en';
+        state.editedCv.skills.push({
+          name: isEn ? 'Tools' : 'Narzędzia',
+          skills: ['Git']
+        });
+        markCvDirty();
+        renderCvFromApiResult(state.editedCv);
+        const newIdx = state.editedCv.skills.length - 1;
+        const nameEl = els.cvA4Sheet.querySelector('[data-skill-group-name="' + newIdx + '"]');
+        if (nameEl) nameEl.focus();
+      });
+
+      els.btnAddConsent.addEventListener('click', function () {
+        if (!state.editedCv) return;
+        const isEn = state.editedCv.language === 'en';
+        state.editedCv.consent = isEn
+          ? 'I hereby give consent for my personal data to be processed for the purposes of recruitment.'
+          : 'Wyrażam zgodę na przetwarzanie moich danych osobowych dla potrzeb niezbędnych do realizacji procesu rekrutacji.';
+        markCvDirty();
+        renderCvFromApiResult(state.editedCv);
+        els.cvConsentBlock.focus();
+      });
+
+      // Plain-text paste protection inside live-editable ATS sheet
+      els.cvA4Sheet.addEventListener('paste', function (e) {
+        const editable = e.target && e.target.closest && e.target.closest('[contenteditable="true"]');
+        if (!editable) return;
+        e.preventDefault();
+        const plain = ((e.clipboardData || window.clipboardData).getData('text/plain') || '')
+          .replace(/\r?\n+/g, ' ')
+          .trim();
+        if (!plain) return;
+        if (document.queryCommandSupported && document.queryCommandSupported('insertText')) {
+          document.execCommand('insertText', false, plain);
+        } else {
+          const sel = window.getSelection();
+          if (sel && sel.rangeCount > 0) {
+            const range = sel.getRangeAt(0);
+            range.deleteContents();
+            range.insertNode(document.createTextNode(plain));
+            range.collapse(false);
+          }
+        }
+      });
+
+      // Keep single-line ATS fields clean on Enter; insert new bullet on Enter inside bullets
+      els.cvA4Sheet.addEventListener('keydown', function (e) {
+        const editable = e.target && e.target.closest && e.target.closest('[contenteditable="true"]');
+        if (!editable) return;
+        if (e.key === 'Enter') {
+          const sectionName = editable.getAttribute('data-bullet-section');
+          if (sectionName && state.editedCv) {
+            e.preventDefault();
+            const itemIdx = Number(editable.getAttribute('data-bullet-item'));
+            const bIdx = Number(editable.getAttribute('data-bullet-idx'));
+            const list = sectionName === 'experience' ? state.editedCv.experience : state.editedCv.projects;
+            const entry = list && list[itemIdx];
+            if (entry && Array.isArray(entry.highlights) && entry.highlights.length < 15) {
+              entry.highlights.splice(bIdx + 1, 0, '');
+              markCvDirty();
+              renderCvFromApiResult(state.editedCv);
+              focusEditableBullet(sectionName, itemIdx, bIdx + 1);
+            }
+            return;
+          }
+          if (
+            editable.getAttribute('data-single-line') === 'true' ||
+            editable.id === 'cvPreviewName' ||
+            editable.id === 'cvPreviewHeadline' ||
+            editable.id === 'cvPreviewSummary' ||
+            editable.id === 'cvConsentBlock'
+          ) {
+            e.preventDefault();
+            editable.blur();
+          }
+        }
+      });
+
+      document.addEventListener('keydown', function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && state.rightStage === 'result') {
+          e.preventDefault();
+          saveEditedCvIfNeeded(true, { showSavedToast: true });
+        }
       });
 
       els.btnLoadMoreOffers.addEventListener('click', function () {
@@ -2746,8 +4089,13 @@
       });
 
       els.btnDownloadPdf.addEventListener('click', async function () {
-        if (state.pdfDownloading) return;
-        const cvName = (state.lastCvResult && state.lastCvResult.basics && state.lastCvResult.basics.name) ||
+        if (state.pdfDownloading || state.cvSaving) return;
+        if (state.cvDirty && state.lastRunId) {
+          const saved = await saveEditedCvIfNeeded(false);
+          if (!saved) return;
+        }
+        const activeCv = state.editedCv || state.lastCvResult;
+        const cvName = (activeCv && activeCv.basics && activeCv.basics.name) ||
           state.profile.name || 'cv';
         const slug = slugifyHandle(cvName);
         if (state.lastRunId) {

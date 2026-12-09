@@ -97,6 +97,7 @@ def _transform_source_row(
     )
     embedding = embedder.embed_sync(embed_text)
 
+    raw_source = str(row["source"] or "").strip()[:120] or None
     return {
         "slug": raw_slug,
         "title": title,
@@ -109,6 +110,7 @@ def _transform_source_row(
         "keywords": keywords,
         "description": description,
         "url": url_str,
+        "source": raw_source,
         "embedding": embedding,
     }
 
@@ -149,6 +151,7 @@ async def _bulk_upsert_batch(
             "keywords": stmt.excluded.keywords,
             "description": stmt.excluded.description,
             "url": stmt.excluded.url,
+            "source": stmt.excluded.source,
             "embedding": stmt.excluded.embedding,
         },
     )
@@ -192,7 +195,7 @@ async def import_jobnow_offers(
 
         query = (
             "SELECT id, slug, url, title, company, seniority, work_modes, "
-            "cities, keywords, salaries, description "
+            "cities, keywords, salaries, description, source "
             "FROM offers WHERE is_expired = 0 ORDER BY id DESC"
         )
         params: tuple[Any, ...] = ()

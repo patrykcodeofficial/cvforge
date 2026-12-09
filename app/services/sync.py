@@ -70,6 +70,8 @@ class ParsedSyncedOffer:
     language: str
     keywords: list[str]
     description: str
+    apply_url: str | None = None
+    source: str | None = None
     is_expired: bool = False
 
 
@@ -278,6 +280,55 @@ def _normalize_keywords(raw_keywords: list[str], fallback_text: str) -> list[str
     return out[:16]
 
 
+def extract_apply_url_from_job(job: dict[str, Any], base_url: str = "https://czyjesteldorado.pl") -> str | None:
+    """Resolve the direct portal redirect URL from a Next.js `job` payload."""
+    raw_url = job.get("url")
+    if isinstance(raw_url, str) and raw_url.strip():
+        cleaned = raw_url.strip()
+        if any(ord(ch) < 32 for ch in cleaned):
+            return None
+        if cleaned.startswith("/redirect/"):
+            return f"{base_url.rstrip('/')}{cleaned}"[:300]
+        if cleaned.startswith(("https://", "http://")):
+            return cleaned[:300]
+    uid = job.get("uid")
+    if isinstance(uid, str) and uid.strip() and re.match(r"^[A-Za-z0-9_-]{6,64}$", uid.strip()):
+        return f"{base_url.rstrip('/')}/redirect/{uid.strip()}"[:300]
+    return None
+
+
+async def resolve_offer_apply_url(
+    offer_url: str,
+    *,
+    client: httpx.AsyncClient | None = None,
+) -> tuple[str | None, str | None]:
+    """Fetch a single czyjesteldorado.pl offer page safely and extract (apply_url, source)."""
+    parsed_url = urlsplit(offer_url or "")
+    host = (parsed_url.hostname or "").lower()
+    if parsed_url.scheme not in ("http", "https") or host != "czyjesteldorado.pl":
+        return None, None
+
+    owns_client = client is None
+    http = client or httpx.AsyncClient(
+        timeout=httpx.Timeout(8.0, connect=4.0),
+        headers={"User-Agent": USER_AGENT, "Accept": "text/html,*/*;q=0.8"},
+    )
+    try:
+        html = await _fetch_text(http, offer_url, allowed_host="czyjesteldorado.pl")
+        job = extract_page_job(html)
+        if not job:
+            return None, None
+        apply_url = extract_apply_url_from_job(job)
+        raw_source = job.get("source")
+        source = str(raw_source).strip()[:120] if isinstance(raw_source, str) and raw_source.strip() else None
+        return apply_url, source
+    except Exception:
+        return None, None
+    finally:
+        if owns_client:
+            await http.aclose()
+
+
 def parse_offer_page(html: str, entry: SitemapEntry) -> ParsedSyncedOffer:
     """Parse an eldorado offer HTML page (Next.js flight data first, JSON-LD fallback)."""
     job = extract_page_job(html)
@@ -301,6 +352,13 @@ def parse_offer_page(html: str, entry: SitemapEntry) -> ParsedSyncedOffer:
             description = f"{title} — {company_name} ({city}, {work_mode})."
         keywords = _normalize_keywords(list(job.get("keywords") or []), f"{title}\n{description}")
         language = detect_language(f"{title}\n{description}")
+        apply_url = extract_apply_url_from_job(job)
+        raw_source = job.get("source")
+        source = (
+            str(raw_source).strip()[:120]
+            if isinstance(raw_source, str) and raw_source.strip()
+            else None
+        )
 
         return ParsedSyncedOffer(
             source_id=entry.id,
@@ -315,6 +373,8 @@ def parse_offer_page(html: str, entry: SitemapEntry) -> ParsedSyncedOffer:
             language=language,
             keywords=keywords,
             description=description,
+            apply_url=apply_url,
+            source=source,
             is_expired=bool(job.get("isExpired", False)),
         )
 
@@ -520,6 +580,10 @@ async def sync_eldorado_offers(
                             existing_row.keywords = parsed.keywords
                             existing_row.description = parsed.description
                             existing_row.url = parsed.url
+                            if parsed.apply_url:
+                                existing_row.apply_url = parsed.apply_url
+                            if parsed.source:
+                                existing_row.source = parsed.source
                             existing_row.embedding = vector
                         else:
                             session.add(
@@ -535,6 +599,8 @@ async def sync_eldorado_offers(
                                     keywords=parsed.keywords,
                                     description=parsed.description,
                                     url=parsed.url,
+                                    apply_url=parsed.apply_url,
+                                    source=parsed.source,
                                     embedding=vector,
                                 )
                             )
