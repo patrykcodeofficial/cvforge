@@ -410,6 +410,18 @@
       color: #111111;
     }
 
+    @media (min-width: 1280px) {
+      .cvf-a4-sheet {
+        padding: 40px 48px;
+      }
+    }
+
+    @media (min-width: 1536px) {
+      .cvf-a4-sheet {
+        padding: 44px 54px;
+      }
+    }
+
     @media (max-width: 639px) {
       .cvf-a4-sheet {
         padding: 24px 20px;
@@ -536,15 +548,6 @@
       to { opacity: 1; transform: translateY(0); }
     }
 
-    .cvf-pulse-dot {
-      animation: cvfPulseSoft 1.2s ease-in-out infinite;
-    }
-
-    @keyframes cvfPulseSoft {
-      0%, 100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.35); opacity: 0.45; }
-    }
-
     .cvf-parse-bar {
       transition: width 480ms cubic-bezier(0.25, 0.9, 0.3, 1);
     }
@@ -562,26 +565,75 @@
     }
 
     .cvf-stage-studio .cvf-split-right {
-      padding-left: 1.25rem;
-      padding-right: 1.25rem;
+      padding-left: 1.25rem !important;
+      padding-right: 1.25rem !important;
     }
 
     @media (min-width: 1024px) {
       .cvf-stage-studio .cvf-split-right {
-        padding-left: 2rem;
-        padding-right: 2rem;
+        padding-left: 2rem !important;
+        padding-right: 2rem !important;
       }
     }
 
     @media (min-width: 1280px) {
       .cvf-stage-studio .cvf-split-right {
-        padding-left: 2.5rem;
-        padding-right: 2.5rem;
+        padding-left: 2.5rem !important;
+        padding-right: 2.5rem !important;
       }
     }
 
     .cvf-stage-studio .cvf-print-container {
-      max-width: 1440px;
+      max-width: 1720px !important;
+    }
+
+    /* Editorial A4 Paper Skeleton while Generating CV */
+    .cvf-a4-skeleton {
+      position: relative;
+      overflow: hidden;
+      min-height: 760px;
+    }
+
+    .cvf-gen-progress-track {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background-color: rgba(214, 146, 106, 0.16);
+      overflow: hidden;
+    }
+
+    .cvf-gen-progress-fill {
+      height: 100%;
+      width: 16%;
+      background: linear-gradient(90deg, #D46C3B 0%, #E38B5E 100%);
+      transition: width 520ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .cvf-skel-bar {
+      display: block;
+      border-radius: 4px;
+      background: linear-gradient(
+        90deg,
+        rgba(31, 24, 21, 0.055) 25%,
+        rgba(214, 146, 106, 0.14) 50%,
+        rgba(31, 24, 21, 0.055) 75%
+      );
+      background-size: 220% 100%;
+      animation: cvfSkelSweep 1.7s ease-in-out infinite;
+    }
+
+    @keyframes cvfSkelSweep {
+      0% { background-position: 100% 0; }
+      100% { background-position: -100% 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .cvf-skel-bar {
+        animation: none;
+        background: rgba(31, 24, 21, 0.07);
+      }
     }
 
     .cvf-offer-scroll {
@@ -716,7 +768,22 @@
       font-size: 11px;
       font-weight: 500;
       cursor: pointer;
-      transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+      transition: opacity 140ms ease, color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+    }
+
+    @media (hover: hover) {
+      .cvf-a4-sheet .cvf-inline-add {
+        opacity: 0;
+      }
+
+      .cvf-a4-sheet .ats-item:hover .cvf-inline-add,
+      .cvf-a4-sheet .ats-item:focus-within .cvf-inline-add,
+      .cvf-a4-sheet #cvSkillsBlock:hover .cvf-inline-add,
+      .cvf-a4-sheet #cvSkillsBlock:focus-within .cvf-inline-add,
+      .cvf-a4-sheet:hover #btnAddConsent,
+      .cvf-a4-sheet #btnAddConsent:focus-visible {
+        opacity: 1;
+      }
     }
 
     .cvf-inline-add:hover {
@@ -731,11 +798,11 @@
     }
 
     @media print {
-      .cvf-no-print { display: none !important; }
+      .cvf-no-print, #cvGeneratingSkeleton { display: none !important; }
       html, .cvf-body { background: #FFFFFF !important; }
-      .cvf-split-right { background: #FFFFFF !important; padding: 0 !important; }
+      .cvf-split-right, .cvf-stage-studio .cvf-split-right { background: #FFFFFF !important; padding: 0 !important; }
       .cvf-print-grid { display: block !important; }
-      .cvf-print-container { max-width: none !important; margin: 0 !important; }
+      .cvf-print-container, .cvf-stage-studio .cvf-print-container { max-width: none !important; margin: 0 !important; }
       #rightStateResult { max-width: none !important; padding-bottom: 0 !important; }
       #resultSplitGrid { display: block !important; }
       #resultOfferColumn { display: none !important; }
@@ -1211,13 +1278,7 @@
           </article>
         </div>
 
-        <!-- RUNNING STAGE (unboxed, serene editorial progress) -->
-        <div id="rightStateRunning" class="cvf-no-print hidden max-w-[460px] pt-6 space-y-6 cvf-fade-in">
-          <h2 class="cvf-display text-[22px] font-semibold tracking-[-0.02em] cvf-ink">Tworzenie CV…</h2>
-          <div id="generationSteps" class="space-y-0"></div>
-        </div>
-
-        <!-- RESULT STAGE: Full-Width Split-View Studio (Offer Preview + Live-Editable ATS A4 Sheet) -->
+        <!-- STUDIO STAGE: Full-Width Split-View (Offer Preview + Generating Skeleton / Live-Editable ATS A4 Sheet) -->
         <div id="rightStateResult" class="hidden w-full space-y-4 pb-10 cvf-fade-in">
 
           <!-- Clean Studio Toolbar -->
@@ -1255,7 +1316,7 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-2.5">
-              <span id="cvEditStatus" class="text-xs cvf-muted">A4 · ATS</span>
+              <span id="cvEditStatus" class="text-xs cvf-muted">Kliknij tekst w CV, aby edytować · A4 ATS</span>
               <button
                 id="btnResetCvEdits"
                 type="button"
@@ -1289,18 +1350,21 @@
             </div>
           </div>
 
-          <!-- Split-View Studio: Offer Preview (left) + Editable ATS CV Sheet (right) -->
-          <div id="resultSplitGrid" class="grid grid-cols-1 lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)] gap-6 xl:gap-8 items-start">
+          <!-- Quiet Full-Width Verification / Page-Fit Notice (never misaligns columns) -->
+          <div id="cvWarningBanner" class="cvf-no-print hidden rounded-xl px-4 py-2.5 bg-[#FCEEE3] border border-[#ECC4A8] text-xs text-[#6B3418]"></div>
+
+          <!-- Split-View Studio: Offer Preview (left) + Live-Editable ATS CV Sheet (right), pixel-aligned top edges -->
+          <div id="resultSplitGrid" class="grid grid-cols-1 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] gap-6 xl:gap-8 items-start">
 
             <!-- Left Column: Sticky Scrollable Active Offer Reference -->
             <aside
               id="resultOfferColumn"
               class="cvf-no-print hidden lg:block lg:sticky lg:top-[72px] lg:max-h-[calc(100vh-92px)] lg:overflow-y-auto cvf-offer-scroll"
             >
-              <div class="cvf-surface rounded-2xl p-5 sm:p-6 space-y-4">
+              <div class="cvf-surface rounded-2xl p-6 sm:p-7 space-y-4">
                 <div class="space-y-1.5">
-                  <div class="flex items-start justify-between gap-2.5">
-                    <h2 id="resultOfferTitle" class="cvf-display text-[18px] font-semibold tracking-[-0.02em] cvf-ink leading-snug"></h2>
+                  <div class="flex items-start justify-between gap-3">
+                    <h2 id="resultOfferTitle" class="cvf-display text-[19px] font-semibold tracking-[-0.02em] cvf-ink leading-snug"></h2>
                     <span id="resultOfferMatchPct" class="hidden cvf-mono text-xs font-semibold px-2.5 py-0.5 rounded-full tabular-nums whitespace-nowrap shrink-0"></span>
                   </div>
                   <p id="resultOfferMeta" class="text-xs cvf-muted leading-relaxed"></p>
@@ -1314,26 +1378,90 @@
               </div>
             </aside>
 
-            <!-- Right Column: Live-Editable Monochrome ATS Layout A Sheet -->
-            <div id="resultCvColumn" class="min-w-0 space-y-3">
-              <!-- Quiet Verification / Page-Fit Notice -->
-              <div id="cvWarningBanner" class="cvf-no-print hidden rounded-xl px-4 py-2.5 bg-[#FCEEE3] border border-[#ECC4A8] text-xs text-[#6B3418]"></div>
+            <!-- Right Column: Generating A4 Skeleton -> Live-Editable Monochrome ATS Layout A Sheet -->
+            <div id="resultCvColumn" class="min-w-0">
 
-              <p class="cvf-no-print text-xs cvf-muted px-0.5">
-                Kliknij dowolny tekst na arkuszu, aby go poprawić — zmiany zapiszą się automatycznie przed pobraniem PDF.
-              </p>
+              <!-- Calm A4 Paper Skeleton shown in-place during SSE generation -->
+              <div id="cvGeneratingSkeleton" class="cvf-no-print hidden cvf-a4-sheet cvf-a4-skeleton" aria-live="polite">
+                <div class="cvf-gen-progress-track">
+                  <div id="cvGenProgressBar" class="cvf-gen-progress-fill"></div>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-5 mb-6 border-b border-[#EFE8E2]">
+                  <div class="flex items-center gap-2.5">
+                    <span id="cvGenStageLabel" class="text-[13px] font-semibold cvf-ink">Analiza oferty</span>
+                    <span id="cvGenStepCounter" class="cvf-mono text-[11px] cvf-muted">1 / 4</span>
+                  </div>
+                  <div id="cvGenStepBar" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]"></div>
+                </div>
+
+                <div class="space-y-6">
+                  <!-- Header skeleton -->
+                  <div class="space-y-2.5">
+                    <p id="cvSkelName" class="text-[22px] font-bold tracking-[-0.025em] text-[#111111]/35 leading-tight min-h-[26px]"></p>
+                    <span class="cvf-skel-bar h-3.5 w-60"></span>
+                    <span class="cvf-skel-bar h-3 w-80 max-w-full"></span>
+                  </div>
+
+                  <!-- Summary skeleton -->
+                  <div class="space-y-2.5">
+                    <span class="cvf-skel-bar h-3 w-28"></span>
+                    <div class="h-px bg-[#E5E5E5]"></div>
+                    <span class="cvf-skel-bar h-3 w-full"></span>
+                    <span class="cvf-skel-bar h-3 w-[94%]"></span>
+                    <span class="cvf-skel-bar h-3 w-[72%]"></span>
+                  </div>
+
+                  <!-- Skills skeleton -->
+                  <div class="space-y-2.5">
+                    <span class="cvf-skel-bar h-3 w-28"></span>
+                    <div class="h-px bg-[#E5E5E5]"></div>
+                    <span class="cvf-skel-bar h-3 w-[88%]"></span>
+                    <span class="cvf-skel-bar h-3 w-[76%]"></span>
+                  </div>
+
+                  <!-- Experience skeleton -->
+                  <div class="space-y-3">
+                    <span class="cvf-skel-bar h-3 w-32"></span>
+                    <div class="h-px bg-[#E5E5E5]"></div>
+                    <div class="flex items-center justify-between gap-4">
+                      <span class="cvf-skel-bar h-3.5 w-64 max-w-[70%]"></span>
+                      <span class="cvf-skel-bar h-3 w-24"></span>
+                    </div>
+                    <div class="pl-4 space-y-2">
+                      <span class="cvf-skel-bar h-3 w-[96%]"></span>
+                      <span class="cvf-skel-bar h-3 w-[89%]"></span>
+                      <span class="cvf-skel-bar h-3 w-[82%]"></span>
+                    </div>
+                  </div>
+
+                  <!-- Projects skeleton -->
+                  <div class="space-y-3">
+                    <span class="cvf-skel-bar h-3 w-24"></span>
+                    <div class="h-px bg-[#E5E5E5]"></div>
+                    <div class="flex items-center justify-between gap-4">
+                      <span class="cvf-skel-bar h-3.5 w-56 max-w-[65%]"></span>
+                      <span class="cvf-skel-bar h-3 w-28"></span>
+                    </div>
+                    <div class="pl-4 space-y-2">
+                      <span class="cvf-skel-bar h-3 w-[92%]"></span>
+                      <span class="cvf-skel-bar h-3 w-[78%]"></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
 
               <!-- Strict Monochrome ATS Layout A Sheet -->
-              <article id="cvA4Sheet" class="cvf-a4-sheet">
+              <article id="cvA4Sheet" class="cvf-a4-sheet" spellcheck="false">
                 <header>
                   <h1 id="cvPreviewName" class="cvf-editable" contenteditable="true" spellcheck="false" data-placeholder="Imię i nazwisko"></h1>
-                  <p id="cvPreviewHeadline" class="ats-headline cvf-editable" contenteditable="true" data-placeholder="Nagłówek / rola"></p>
+                  <p id="cvPreviewHeadline" class="ats-headline cvf-editable" contenteditable="true" spellcheck="false" data-placeholder="Nagłówek / rola"></p>
                   <p id="cvPreviewContact" class="ats-list ats-contact"></p>
                 </header>
 
                 <section id="cvSummaryBlock">
                   <h2 id="cvHeadingSummary">Podsumowanie</h2>
-                  <p id="cvPreviewSummary" class="cvf-editable" contenteditable="true" data-placeholder="Krótkie podsumowanie zawodowe..."></p>
+                  <p id="cvPreviewSummary" class="cvf-editable" contenteditable="true" spellcheck="false" data-placeholder="Krótkie podsumowanie zawodowe..."></p>
                 </section>
 
                 <section id="cvSkillsBlock">
@@ -1362,7 +1490,7 @@
                   <p id="cvPreviewLanguages" class="ats-list"></p>
                 </section>
 
-                <p id="cvConsentBlock" class="ats-consent cvf-editable hidden" contenteditable="true" data-placeholder="Klauzula RODO..."></p>
+                <p id="cvConsentBlock" class="ats-consent cvf-editable hidden" contenteditable="true" spellcheck="false" data-placeholder="Klauzula RODO..."></p>
                 <div class="cvf-no-print mt-3">
                   <button id="btnAddConsent" type="button" class="cvf-inline-add hidden">+ Dodaj klauzulę RODO</button>
                 </div>
@@ -1589,8 +1717,12 @@
         offerDetailBottomApplyLink: document.getElementById('offerDetailBottomApplyLink'),
         btnOfferDetailGenerateBottom: document.getElementById('btnOfferDetailGenerateBottom'),
 
-        rightStateRunning: document.getElementById('rightStateRunning'),
-        generationSteps: document.getElementById('generationSteps'),
+        cvGeneratingSkeleton: document.getElementById('cvGeneratingSkeleton'),
+        cvGenProgressBar: document.getElementById('cvGenProgressBar'),
+        cvGenStageLabel: document.getElementById('cvGenStageLabel'),
+        cvGenStepCounter: document.getElementById('cvGenStepCounter'),
+        cvGenStepBar: document.getElementById('cvGenStepBar'),
+        cvSkelName: document.getElementById('cvSkelName'),
 
         rightStateResult: document.getElementById('rightStateResult'),
         btnBackToOffers: document.getElementById('btnBackToOffers'),
@@ -2690,12 +2822,22 @@
       }
 
       function renderRightStage() {
-        const isStudio = state.appStage === 'workspace' && state.rightStage === 'result';
+        const isRunning = state.rightStage === 'running';
+        const isResult = state.rightStage === 'result';
+        const isStudio = state.appStage === 'workspace' && (isRunning || isResult);
         els.appMain.classList.toggle('cvf-stage-studio', isStudio);
         els.rightStateBrowse.classList.toggle('hidden', state.rightStage !== 'browse');
         els.rightStateOffer.classList.toggle('hidden', state.rightStage !== 'offer');
-        els.rightStateRunning.classList.toggle('hidden', state.rightStage !== 'running');
-        els.rightStateResult.classList.toggle('hidden', state.rightStage !== 'result');
+        els.rightStateResult.classList.toggle('hidden', !isRunning && !isResult);
+        els.cvGeneratingSkeleton.classList.toggle('hidden', !isRunning);
+        els.cvA4Sheet.classList.toggle('hidden', !isResult);
+        els.btnDownloadPdf.classList.toggle('hidden', !isResult);
+        els.btnBackToOffers.textContent = isRunning ? '← Anuluj' : '← Wróć do ofert';
+        if (isRunning) {
+          els.btnSaveCvEdits.classList.add('hidden');
+          els.btnResetCvEdits.classList.add('hidden');
+          els.cvWarningBanner.classList.add('hidden');
+        }
       }
 
       function renderLangButtons() {
@@ -2741,7 +2883,10 @@
         els.btnSaveCvEdits.classList.toggle('hidden', !canSave);
         els.btnResetCvEdits.classList.toggle('hidden', !canReset);
 
-        if (state.cvSaving) {
+        if (state.rightStage === 'running') {
+          els.cvEditStatus.textContent = 'Generowanie CV…';
+          els.cvEditStatus.className = 'text-xs text-[#B85628] font-medium';
+        } else if (state.cvSaving) {
           els.cvEditStatus.textContent = 'Zapisywanie…';
           els.cvEditStatus.className = 'text-xs text-[#B85628] font-medium';
         } else if (state.cvDirty) {
@@ -2751,7 +2896,7 @@
           els.cvEditStatus.textContent = 'Zapisano · A4 ATS';
           els.cvEditStatus.className = 'text-xs cvf-muted';
         } else {
-          els.cvEditStatus.textContent = 'A4 · ATS';
+          els.cvEditStatus.textContent = 'Kliknij tekst w CV, aby edytować · A4 ATS';
           els.cvEditStatus.className = 'text-xs cvf-muted';
         }
       }
@@ -2766,6 +2911,7 @@
         const el = document.createElement(tagName);
         el.className = (opts.className ? opts.className + ' ' : '') + 'cvf-editable';
         el.setAttribute('contenteditable', 'true');
+        el.setAttribute('spellcheck', 'false');
         if (opts.placeholder) el.setAttribute('data-placeholder', opts.placeholder);
         if (opts.singleLine !== false) el.setAttribute('data-single-line', 'true');
         if (opts.bulletMeta) {
@@ -3475,19 +3621,33 @@
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
 
-      function setStepActive(ref) {
-        ref.dot.className = 'relative z-10 w-6 h-6 rounded-full border border-[#D46C3B] bg-[#FCEEE3] flex items-center justify-center shrink-0 transition-all duration-200';
-        ref.dot.innerHTML = '<span class="w-2 h-2 rounded-full bg-[#D46C3B] cvf-pulse-dot"></span>';
-        ref.label.className = 'text-[14px] font-semibold cvf-ink transition-colors';
-      }
+      function renderGenerationProgress(activeIdx, completedCount) {
+        const total = GENERATION_STEPS.length;
+        const pctMap = [16, 40, 68, 90, 100];
+        const safeCompleted = Math.max(0, Math.min(total, Number(completedCount) || 0));
+        const safeActive = Math.max(0, Math.min(total - 1, Number(activeIdx) || 0));
+        const pct = safeCompleted >= total ? 100 : pctMap[Math.min(safeCompleted, pctMap.length - 1)];
 
-      function setStepComplete(ref) {
-        ref.dot.className = 'relative z-10 w-6 h-6 rounded-full border border-[#D46C3B] bg-[#D46C3B] text-[#FAF6F2] flex items-center justify-center shrink-0 transition-all duration-200';
-        ref.dot.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.4L6.6 11.4L12.6 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-        ref.label.className = 'text-[14px] font-medium cvf-ink transition-colors';
-        if (ref.rail) {
-          ref.rail.style.backgroundColor = 'rgba(212, 108, 59, 0.45)';
-        }
+        els.cvGenProgressBar.style.width = pct + '%';
+        const currentStep = GENERATION_STEPS[safeActive] || GENERATION_STEPS[0];
+        els.cvGenStageLabel.textContent = safeCompleted >= total ? 'Gotowe' : currentStep.label;
+        els.cvGenStepCounter.textContent = Math.min(safeActive + 1, total) + ' / ' + total;
+        els.cvEditStatus.textContent = safeCompleted >= total
+          ? 'Gotowe'
+          : (currentStep.label + ' (' + Math.min(safeActive + 1, total) + '/' + total + ')');
+        els.cvEditStatus.className = 'text-xs text-[#B85628] font-medium';
+
+        els.cvGenStepBar.innerHTML = '';
+        GENERATION_STEPS.forEach(function (step, idx) {
+          const span = document.createElement('span');
+          const isDone = idx < safeCompleted;
+          const isActive = idx === safeActive && safeCompleted < total;
+          span.className = isDone
+            ? 'text-[#6B3418] font-medium'
+            : (isActive ? 'text-[#1F1815] font-semibold' : 'text-[#A89A90]');
+          span.textContent = (isDone ? '✓ ' : '') + step.label;
+          els.cvGenStepBar.appendChild(span);
+        });
       }
 
       async function startGenerationRun() {
@@ -3508,39 +3668,15 @@
         const controller = new AbortController();
         state.activeStreamController = controller;
 
+        // Open Full-Width Split-View Studio immediately: offer on left, crisp A4 skeleton on right
+        state.mobileResultTab = 'cv';
+        renderResultOfferPreview();
+        renderMobileResultTab();
+        els.cvSkelName.textContent = (state.profile.name || '').trim() || 'Tworzenie CV…';
         state.rightStage = 'running';
         renderRightStage();
-
-        els.generationSteps.innerHTML = '';
-        const stepRefs = {};
-        const stepOrder = [];
-        GENERATION_STEPS.forEach(function (step, idx) {
-          const isLast = idx === GENERATION_STEPS.length - 1;
-          const row = document.createElement('div');
-          row.className = 'relative flex items-center gap-4 ' + (isLast ? 'pb-0' : 'pb-6');
-          const rail = !isLast
-            ? '<span data-rail class="absolute left-[11px] top-6 bottom-0 w-[1.5px] bg-[rgba(214,146,106,0.22)] transition-colors duration-300"></span>'
-            : '';
-
-          row.innerHTML =
-            rail +
-            '<span data-dot class="relative z-10 w-6 h-6 rounded-full border border-[rgba(214,146,106,0.32)] bg-[#FAF6F2] flex items-center justify-center shrink-0 transition-all duration-200">' +
-              '<span class="w-1.5 h-1.5 rounded-full bg-[#C4B0A4]"></span>' +
-            '</span>' +
-            '<p data-label class="text-[14px] font-medium cvf-muted transition-colors">' + escapeHtml(step.label) + '</p>';
-
-          els.generationSteps.appendChild(row);
-          const ref = {
-            node: step.node,
-            rail: row.querySelector('[data-rail]'),
-            dot: row.querySelector('[data-dot]'),
-            label: row.querySelector('[data-label]')
-          };
-          stepRefs[step.node] = ref;
-          stepOrder.push(ref);
-        });
-
-        setStepActive(stepOrder[0]);
+        renderGenerationProgress(0, 0);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
 
         const isPoolOffer = state.activeOfferSource === 'pool' && state.selectedPoolOffer;
         const payload = {
@@ -3586,11 +3722,13 @@
               if (eventType === 'step') {
                 const idx = GENERATION_STEPS.findIndex(function (s) { return s.node === parsed.node; });
                 if (idx !== -1) {
-                  setStepActive(stepOrder[idx]);
-                  await sleep(170);
-                  setStepComplete(stepOrder[idx]);
-                  if (idx + 1 < stepOrder.length) {
-                    setStepActive(stepOrder[idx + 1]);
+                  const isVerifyRetry = parsed.node === 'verify_and_fit' &&
+                    (parsed.fitsOnePage === false || Number(parsed.violations || 0) > 0);
+                  if (isVerifyRetry) {
+                    renderGenerationProgress(2, 2);
+                  } else {
+                    const nextIdx = Math.min(idx + 1, GENERATION_STEPS.length - 1);
+                    renderGenerationProgress(nextIdx, idx + 1);
                   }
                 }
               } else if (eventType === 'complete') {
@@ -3623,9 +3761,8 @@
             throw new Error('Brak wyniku z serwera.');
           }
 
-          // Mark all steps cleanly done and reveal crisp A4 preview
-          stepOrder.forEach(setStepComplete);
-          await sleep(160);
+          renderGenerationProgress(GENERATION_STEPS.length - 1, GENERATION_STEPS.length);
+          await sleep(140);
 
           state.lastRunId = finalData.runId;
           state.lastCvResult = finalData.cv;
@@ -3637,7 +3774,6 @@
 
           renderResultOfferPreview();
           renderCvFromApiResult(state.editedCv);
-          updateCvEditToolbar();
           renderMobileResultTab();
 
           if (finalData.verified === false || finalData.fitsOnePage === false) {
@@ -3650,7 +3786,10 @@
           }
           state.rightStage = 'result';
           renderRightStage();
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          updateCvEditToolbar();
+          els.cvA4Sheet.classList.remove('cvf-fade-in');
+          void els.cvA4Sheet.offsetWidth;
+          els.cvA4Sheet.classList.add('cvf-fade-in');
         } catch (err) {
           if (err && err.name === 'AbortError') return;
           state.rightStage = state.returnStageOnError === 'offer' && state.selectedOfferItem ? 'offer' : 'browse';
@@ -3920,7 +4059,13 @@
       els.btnOfferDetailGenerateBottom.addEventListener('click', generateFromOfferDetail);
 
       els.btnBackToOffers.addEventListener('click', function () {
+        const wasRunning = state.rightStage === 'running';
         cancelActiveStream();
+        if (wasRunning && state.returnStageOnError === 'offer' && state.selectedOfferItem) {
+          state.rightStage = 'offer';
+          renderRightStage();
+          return;
+        }
         state.rightStage = 'browse';
         renderRightStage();
         renderRightMode();
