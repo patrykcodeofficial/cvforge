@@ -80,6 +80,8 @@ async def test_demo_profile_endpoint(client: AsyncClient) -> None:
     assert "React" in data["skills"]
     assert "Python" in data["skills"]
     assert "MCP" in data["skills"]
+    assert "LangChain" in data["skills"]
+    assert "LangGraph" in data["skills"]
     assert "Xano" not in data["skills"]
     assert data["experience"][0]["company"] == "Qasttor"
     assert data["experience"][0]["role"] == "Full-Stack Low-Code Developer (React + Xano)"
@@ -273,7 +275,7 @@ async def test_sse_stream_cv_generation_emits_all_4_nodes_and_complete(client: A
             "profile": demo,
             "offer_text": (
                 "Junior Python AI Engineer (MCP) — Veridian Labs (Remote)\n"
-                "Requirements: Python, FastAPI, PostgreSQL, MCP, LangGraph, Docker."
+                "Requirements: Python, FastAPI, PostgreSQL, MCP, LangGraph, Docker, Kubernetes."
             ),
             "language": "auto",
         },
@@ -304,7 +306,8 @@ async def test_sse_stream_cv_generation_emits_all_4_nodes_and_complete(client: A
     assert final["language"] == "en"
     assert "runId" in final
     assert "Docker" not in str(final["html"])
-    assert "LangGraph" not in str(final["html"])
+    assert "Kubernetes" not in str(final["html"])
+    assert "LangGraph" in str(final["html"])
 
 
 async def test_offer_match_api_supports_exclude_offer_ids_and_companies(client: AsyncClient) -> None:

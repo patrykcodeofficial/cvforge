@@ -543,6 +543,8 @@ def _default_demo_profile() -> CandidateProfile:
             "MCP",
             "RAG",
             "Embeddings",
+            "LangChain",
+            "LangGraph",
         ],
         experience=[
             ExperienceEntry(
