@@ -17,10 +17,6 @@ from app.schemas.profile import (
 from app.services.skills import extract_skills_from_text
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_PHONE_RE = re.compile(
-    r"(?:(?<!\d)\+\d{1,3}[\s-]?(?:\d[\s-]?){8,11}(?!\d)|"
-    r"(?<!\d)\d{3}[\s-]\d{3}[\s-]\d{3}(?!\d))"
-)
 _URL_RE = re.compile(
     r"(?:https?://)?(?:www\.)?(?:github\.com|linkedin\.com/in)/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*/?",
     re.IGNORECASE,
@@ -97,9 +93,6 @@ def parse_cv_text(
 
     email_match = _EMAIL_RE.search(bounded_text)
     email = email_match.group(0) if email_match else ""
-
-    phone_match = _PHONE_RE.search(bounded_text)
-    phone = phone_match.group(0).strip() if phone_match else None
 
     # Extract GitHub / LinkedIn links (bounded to schema max_length=10)
     links: list[LinkEntry] = []
@@ -338,7 +331,7 @@ def parse_cv_text(
         file_name=(file_name or "uploaded.pdf")[:200],
         name=(name or "Kandydat")[:160],
         email=email[:160],
-        phone=phone[:40] if phone else None,
+        phone=None,
         location=location[:120] if location else None,
         role=role[:160],
         summary=summary,

@@ -3012,7 +3012,7 @@
         state.profile.fileName = apiProfile.file_name || 'CV.pdf';
         state.profile.name = apiProfile.name || '';
         state.profile.email = apiProfile.email || '';
-        state.profile.phone = apiProfile.phone || null;
+        state.profile.phone = null;
         state.profile.location = apiProfile.location || null;
         state.profile.location_en = apiProfile.location_en || null;
         state.profile.role = apiProfile.role || '';
@@ -3036,7 +3036,7 @@
           file_name: state.profile.fileName ? String(state.profile.fileName).slice(0, 200) : null,
           name: name,
           email: (state.profile.email || '').trim().slice(0, 160),
-          phone: state.profile.phone ? String(state.profile.phone).slice(0, 40) : null,
+          phone: null,
           location: state.profile.location ? String(state.profile.location).slice(0, 120) : null,
           location_en: state.profile.location_en ? String(state.profile.location_en).slice(0, 120) : null,
           role: (state.profile.role.trim() || 'Software Developer').slice(0, 160),
@@ -4618,7 +4618,7 @@
           basics: {
             name: (String(basics.name || '').trim() || String(origBasics.name || 'Kandydat')).slice(0, 160),
             email: String(basics.email || '').trim().slice(0, 160),
-            phone: basics.phone ? String(basics.phone).trim().slice(0, 40) : null,
+            phone: null,
             location: basics.location ? String(basics.location).trim().slice(0, 120) : null,
             links: cleanLinks
           },

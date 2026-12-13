@@ -702,7 +702,7 @@ def apply_tailored_cv(
         basics=CvBasics(
             name=profile.name[:160],
             email=email[:160],
-            phone=profile.phone[:40] if profile.phone else None,
+            phone=None,
             location=location[:120] if location else None,
             links=links,
         ),
