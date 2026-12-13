@@ -1450,7 +1450,7 @@
                   <span>Zdalnie</span>
                 </button>
 
-                <span id="hideAppliedDivider" class="hidden sm:inline-block w-px h-4 bg-[rgba(214,146,106,0.28)]" aria-hidden="true"></span>
+                <span id="hideAppliedDivider" class="hidden w-px h-4 bg-[rgba(214,146,106,0.28)]" aria-hidden="true"></span>
 
                 <button
                   id="btnHideApplied"
@@ -2122,6 +2122,8 @@
       const DEFAULT_SENIORITIES = ['junior', 'mid'];
       const DEFAULT_SORT_BY = 'match_newest';
       const APPLIED_STORAGE_KEY = 'cvforge_applied_v1';
+      const PROFILE_STORAGE_KEY = 'cvforge_active_profile_v1';
+      const OFFER_HANDOFF_PREFIX = 'cvforge_offer_handoff_';
 
       /* ------------------------------------------------------------------
          2. Application State
@@ -2175,6 +2177,7 @@
         genCurrentPct: 14,
         mobileResultTab: 'cv',   // 'offer' | 'cv'
         lastRunId: null,
+        openedApplyRunId: null,
         lastCvResult: null,
         originalCvResult: null,
         editedCv: null,
@@ -2785,6 +2788,7 @@
           const showToggle = appliedTotal > 0;
           els.btnHideApplied.classList.toggle('hidden', !showToggle);
           els.hideAppliedDivider.classList.toggle('hidden', !showToggle);
+          els.hideAppliedDivider.classList.toggle('sm:inline-block', showToggle);
           els.btnHideApplied.setAttribute('aria-pressed', String(state.hideApplied));
           els.btnHideApplied.classList.toggle('cvf-seniority-pill-active', state.hideApplied);
           if (els.btnHideAppliedLabel) {
@@ -3071,6 +3075,108 @@
         return added;
       }
 
+      function saveActiveProfileSnapshot() {
+        try {
+          if (!window.localStorage || !hasUsableProfile()) return;
+          window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify({
+            profile: state.profile,
+            usingCustomExperienceText: state.usingCustomExperienceText,
+            langMode: state.langMode,
+            savedAt: Date.now()
+          }));
+        } catch (_) {}
+      }
+
+      function loadActiveProfileSnapshot() {
+        try {
+          if (!window.localStorage) return false;
+          const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
+          if (!raw) return false;
+          const parsed = JSON.parse(raw);
+          if (!parsed || !parsed.profile) return false;
+          const p = parsed.profile;
+          state.profile = {
+            fileName: p.fileName || 'CV.pdf',
+            name: p.name || '',
+            email: p.email || '',
+            phone: null,
+            location: p.location || null,
+            location_en: p.location_en || null,
+            role: p.role || '',
+            summary: p.summary || '',
+            links: Array.isArray(p.links) ? p.links : [],
+            skills: Array.isArray(p.skills) ? p.skills : [],
+            experienceText: p.experienceText || '',
+            experience: Array.isArray(p.experience) ? p.experience : [],
+            projects: Array.isArray(p.projects) ? p.projects : [],
+            education: Array.isArray(p.education) ? p.education : [],
+            languages: Array.isArray(p.languages) ? p.languages : []
+          };
+          state.usingCustomExperienceText = Boolean(parsed.usingCustomExperienceText);
+          state.profile.experienceText = state.profile.experienceText || serializeProfileToText(state.profile);
+          return hasUsableProfile();
+        } catch (_) {
+          return false;
+        }
+      }
+
+      function saveOfferHandoff(item) {
+        if (!item || !item.offer || item.offer.id == null) return;
+        try {
+          if (!window.localStorage) return;
+          window.localStorage.setItem(
+            OFFER_HANDOFF_PREFIX + String(item.offer.id),
+            JSON.stringify({ item: item, savedAt: Date.now() })
+          );
+        } catch (_) {}
+      }
+
+      function loadOfferHandoff(offerId) {
+        try {
+          if (!window.localStorage) return null;
+          const raw = window.localStorage.getItem(OFFER_HANDOFF_PREFIX + String(offerId));
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.item && parsed.item.offer) return parsed.item;
+        } catch (_) {}
+        return null;
+      }
+
+      function clearOfferUrlParams() {
+        try {
+          if (window.location.search && window.history && window.history.replaceState) {
+            window.history.replaceState(null, '', window.location.pathname || '/');
+          }
+        } catch (_) {}
+      }
+
+      function openOfferInNewTab(item, options) {
+        if (!item || !item.offer || item.offer.id == null) return;
+        const opts = options || {};
+        saveActiveProfileSnapshot();
+        saveOfferHandoff(item);
+
+        const params = new URLSearchParams();
+        params.set('offer', String(item.offer.id));
+        if (opts.autogen) params.set('autogen', '1');
+        if (state.langMode && state.langMode !== 'auto') params.set('lang', state.langMode);
+        const targetUrl = (window.location.pathname || '/') + '?' + params.toString();
+
+        const win = window.open(targetUrl, '_blank');
+        if (win) return;
+
+        // Graceful fallback if browser blocks opening a new tab
+        if (opts.autogen) {
+          state.activeOfferSource = 'pool';
+          state.selectedOfferItem = item;
+          state.selectedPoolOffer = item.offer;
+          state.returnStageOnError = 'browse';
+          startGenerationRun();
+        } else {
+          openOfferDetail(item);
+        }
+      }
+
       function displayUrl(url) {
         return String(url || '').replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/+$/, '');
       }
@@ -3198,6 +3304,7 @@
         state.profile.languages = Array.isArray(apiProfile.languages) ? apiProfile.languages : [];
         state.profile.experienceText = serializeProfileToText(state.profile);
         state.usingCustomExperienceText = false;
+        saveActiveProfileSnapshot();
       }
 
       function buildApiProfilePayload() {
@@ -3847,14 +3954,14 @@
 
         row.addEventListener('click', function (e) {
           if (e.target && (e.target.closest('[data-gen-offer]') || e.target.closest('[data-archive-offer]'))) return;
-          openOfferDetail(item);
+          openOfferInNewTab(item, { autogen: false });
         });
 
         row.addEventListener('keydown', function (e) {
           if (e.target !== row) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            openOfferDetail(item);
+            openOfferInNewTab(item, { autogen: false });
           }
         });
 
@@ -3867,11 +3974,7 @@
         const genBtn = row.querySelector('[data-gen-offer]');
         genBtn.addEventListener('click', function (e) {
           e.stopPropagation();
-          state.activeOfferSource = 'pool';
-          state.selectedOfferItem = item;
-          state.selectedPoolOffer = offer;
-          state.returnStageOnError = 'browse';
-          startGenerationRun();
+          openOfferInNewTab(item, { autogen: true });
         });
 
         return row;
@@ -5254,6 +5357,7 @@
         els.appMain.classList.remove('cvf-stage-workspace', 'cvf-stage-studio');
         els.appMain.classList.add('cvf-stage-start');
         els.rightPane.classList.remove('cvf-pane-enter');
+        clearOfferUrlParams();
 
         renderLeftMode();
         renderRightStage();
@@ -5901,6 +6005,7 @@
       });
 
       els.btnOfferDetailBack.addEventListener('click', function () {
+        clearOfferUrlParams();
         state.rightStage = 'browse';
         renderRightStage();
         renderRightMode();
@@ -5925,6 +6030,7 @@
           renderRightStage();
           return;
         }
+        clearOfferUrlParams();
         state.rightStage = 'browse';
         renderRightStage();
         renderRightMode();
@@ -6213,11 +6319,29 @@
               a.remove();
               setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
               let markedNote = '';
+              let offerTabBlocked = false;
+              let offerTabOpened = false;
               if (targetPoolOffer) {
                 markOfferApplied(targetPoolOffer, { silent: true });
                 markedNote = ' · zapisano w Wysłanych';
+                const applyHref = getOfferApplyHref(targetPoolOffer);
+                if (applyHref && state.openedApplyRunId !== targetRunId) {
+                  state.openedApplyRunId = targetRunId;
+                  const openedWin = window.open(applyHref, '_blank', 'noopener,noreferrer');
+                  if (openedWin) {
+                    offerTabOpened = true;
+                  } else {
+                    offerTabBlocked = true;
+                  }
+                }
               }
-              showToast('Pobrano ' + pdfFileName + markedNote);
+              if (offerTabOpened) {
+                showToast('Pobrano ' + pdfFileName + ' · otwarto stronę oferty w nowej karcie');
+              } else if (offerTabBlocked) {
+                showToast('Pobrano ' + pdfFileName + ' · zezwól na pop-upy, aby oferta otwierała się automatycznie (albo kliknij „Otwórz ofertę ↗”)');
+              } else {
+                showToast('Pobrano ' + pdfFileName + markedNote);
+              }
               return;
             }
             if (isAuto) {
@@ -6259,8 +6383,102 @@
       });
 
       /* ------------------------------------------------------------------
-         9. Initial Render & Silent Backend Pre-Warm
+         9. Cross-Tab Sync, Deep-Link Bootstrap & Silent Backend Pre-Warm
       ------------------------------------------------------------------ */
+      window.addEventListener('storage', function (e) {
+        if (!e || e.key !== APPLIED_STORAGE_KEY) return;
+        loadAppliedStore();
+        renderAppliedIndicators();
+        renderAppliedPanel();
+        if (state.appStage === 'workspace' && state.rightStage === 'browse' && state.rightMode === 'offers' && state.matchedOffers.length > 0) {
+          const exclIds = new Set(getExcludedOfferIds());
+          const beforeLen = state.matchedOffers.length;
+          state.matchedOffers = state.matchedOffers.filter(function (m) {
+            if (!m || !m.offer) return false;
+            if (exclIds.has(Number(m.offer.id))) return false;
+            if (state.hideApplied && isOfferApplied(m.offer)) return false;
+            return true;
+          });
+          if (state.matchedOffers.length !== beforeLen) {
+            state.matchedOfferIds = new Set(state.matchedOffers.map(function (m) { return m.offer.id; }));
+            renderMatchedOffers(false);
+          }
+        }
+      });
+
+      async function bootstrapFromUrlParams() {
+        const params = new URLSearchParams(window.location.search || '');
+        const rawOfferId = params.get('offer');
+        if (!rawOfferId || !/^\d+$/.test(rawOfferId)) return false;
+
+        const offerId = Number(rawOfferId);
+        const autogen = params.get('autogen') === '1';
+        const urlLang = params.get('lang');
+        if (urlLang === 'pl' || urlLang === 'en' || urlLang === 'auto') {
+          state.langMode = urlLang;
+          renderLangButtons();
+        }
+
+        // 1. Restore active profile from localStorage or fall back to /api/profile/demo
+        let profileReady = loadActiveProfileSnapshot();
+        if (!profileReady) {
+          try {
+            const pRes = await fetch('/api/profile/demo');
+            if (pRes.ok) {
+              const pData = await pRes.json();
+              applyApiProfileToState(pData);
+              profileReady = true;
+            }
+          } catch (_) {}
+        }
+        if (!profileReady) return false;
+
+        state.pdfStage = 'loaded';
+        renderPdfSubstate();
+        syncFormInputsFromState();
+        renderOfferMeta();
+
+        // 2. Restore offer from localStorage handoff (instant) or fetch GET /api/offers/{id}
+        let offerItem = loadOfferHandoff(offerId);
+        if (!offerItem || !offerItem.offer || Number(offerItem.offer.id) !== offerId) {
+          try {
+            const oRes = await fetch('/api/offers/' + encodeURIComponent(String(offerId)));
+            if (!oRes.ok) {
+              showToast('Nie znaleziono wskazanej oferty.');
+              clearOfferUrlParams();
+              return false;
+            }
+            const offerData = await oRes.json();
+            offerItem = {
+              offer: offerData,
+              match_pct: 100,
+              matched_skills: [],
+              missing_skills: []
+            };
+          } catch (_) {
+            showToast('Nie udało się wczytać wybranej oferty.');
+            return false;
+          }
+        }
+
+        // 3. Enter workspace directly into Offer Detail or Studio auto-generation
+        state.appStage = 'workspace';
+        els.appMain.classList.remove('cvf-stage-start');
+        els.appMain.classList.add('cvf-stage-workspace');
+        state.activeOfferSource = 'pool';
+        state.selectedOfferItem = offerItem;
+        state.selectedPoolOffer = offerItem.offer;
+        state.returnStageOnError = 'offer';
+
+        if (autogen) {
+          renderOfferDetail(offerItem);
+          startGenerationRun();
+        } else {
+          openOfferDetail(offerItem);
+        }
+        return true;
+      }
+
       loadAppliedStore();
       renderAppliedIndicators();
       renderAppliedPanel();
@@ -6270,6 +6488,8 @@
       renderLangButtons();
       renderSeniorityButtons();
       renderRemoteButton();
+
+      bootstrapFromUrlParams();
 
       // Quietly wake Neon DB & PDF engine in the background while the user reads the hero
       setTimeout(function () {

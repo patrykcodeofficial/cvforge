@@ -348,3 +348,22 @@ async def test_offer_match_api_supports_remote_only(client: AsyncClient) -> None
     matches = resp.json()["matches"]
     assert len(matches) >= 1
     assert all(m["offer"]["work_mode"].lower() in {"zdalnie", "remote"} for m in matches)
+
+
+async def test_get_single_offer_endpoint(client: AsyncClient) -> None:
+    demo = (await client.get("/api/profile/demo")).json()
+    matches = (
+        await client.post(
+            "/api/offers/match",
+            json={"skills": demo["skills"], "role": demo["role"], "limit": 2},
+        )
+    ).json()["matches"]
+    first_id = matches[0]["offer"]["id"]
+
+    ok_resp = await client.get(f"/api/offers/{first_id}")
+    assert ok_resp.status_code == 200
+    assert ok_resp.json()["id"] == first_id
+    assert ok_resp.json()["title"] == matches[0]["offer"]["title"]
+
+    missing_resp = await client.get("/api/offers/999999999")
+    assert missing_resp.status_code == 404

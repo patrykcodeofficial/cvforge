@@ -36,7 +36,7 @@ from app.schemas.cv import (
     CvUpdateRequest,
     CvUpdateResponse,
 )
-from app.schemas.offer import OfferMatchRequest, OfferMatchResponse
+from app.schemas.offer import JobOfferOut, OfferMatchRequest, OfferMatchResponse
 from app.schemas.profile import CandidateProfile
 from app.services.ats_renderer import check_one_page_fit_async, render_cv_html
 from app.services.embeddings import get_embedding_provider
@@ -282,6 +282,42 @@ async def match_offers(
             get_db_manager(),
         )
     return result
+
+
+@router.get(
+    "/api/offers/{offer_id}",
+    response_model=JobOfferOut,
+    dependencies=[Depends(match_rate_limit_dependency)],
+)
+async def get_single_offer(
+    offer_id: int,
+    session: AsyncSession = Depends(get_db_session),
+) -> JobOfferOut:
+    """Return full details for a single indexed job offer (used when opening offers in a new tab)."""
+    offer_row = await session.get(JobOfferModel, offer_id)
+    if offer_row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Job offer id={offer_id} not found.",
+        )
+    lang = "en" if offer_row.language == "en" else "pl"
+    return JobOfferOut(
+        id=offer_row.id,
+        slug=offer_row.slug,
+        title=offer_row.title,
+        company=offer_row.company,
+        city=offer_row.city,
+        work_mode=offer_row.work_mode,
+        salary=offer_row.salary,
+        seniority=offer_row.seniority,
+        language=lang,
+        keywords=list(offer_row.keywords or []),
+        description=offer_row.description,
+        url=offer_row.url,
+        apply_url=offer_row.apply_url,
+        source=offer_row.source,
+        posted_at=offer_row.posted_at,
+    )
 
 
 @router.get(
