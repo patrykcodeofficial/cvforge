@@ -530,6 +530,7 @@ def _default_demo_profile() -> CandidateProfile:
             "HTML/CSS",
             "Python",
             "FastAPI",
+            "PostgreSQL",
             "SQLite",
             "API",
             "REST API",

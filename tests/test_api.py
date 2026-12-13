@@ -79,6 +79,7 @@ async def test_demo_profile_endpoint(client: AsyncClient) -> None:
     assert data["location_en"] == "Biała Podlaska, Poland"
     assert "React" in data["skills"]
     assert "Python" in data["skills"]
+    assert "PostgreSQL" in data["skills"]
     assert "MCP" in data["skills"]
     assert "LangChain" in data["skills"]
     assert "LangGraph" in data["skills"]
