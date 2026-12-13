@@ -38,6 +38,8 @@ class OfferMatchRequest(BaseModel):
     summary: str = Field(default="", max_length=4000)
     seniorities: list[SeniorityLevel] | None = Field(default=None, max_length=3)
     sort_by: OfferSortBy = Field(default="match_newest")
+    exclude_offer_ids: list[int] = Field(default_factory=list, max_length=500)
+    exclude_companies: list[MatchSkillStr] = Field(default_factory=list, max_length=250)
     limit: int = Field(default=10, ge=1, le=50)
     offset: int = Field(default=0, ge=0, le=49)
 

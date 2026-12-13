@@ -308,6 +308,73 @@
       font-weight: 400;
     }
 
+    /* Applied-offer tracking accents */
+    .cvf-applied-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.2rem;
+      color: #14532D;
+      background-color: #EBF7EE;
+      border: 1px solid rgba(22, 101, 52, 0.24);
+      border-radius: 9999px;
+      padding: 0.08rem 0.48rem;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.3;
+      white-space: nowrap;
+      vertical-align: middle;
+    }
+
+    .cvf-btn-applied-active {
+      background-color: #EBF7EE !important;
+      border-color: rgba(22, 101, 52, 0.34) !important;
+      color: #14532D !important;
+    }
+
+    .cvf-btn-applied-active:hover {
+      background-color: #DFF2E4 !important;
+      border-color: rgba(22, 101, 52, 0.48) !important;
+    }
+
+    .cvf-tab-count {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-left: 0.35rem;
+      padding: 0.04rem 0.42rem;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.3;
+      background-color: rgba(214, 146, 106, 0.16);
+      color: #6B5D55;
+      vertical-align: 1px;
+    }
+
+    .cvf-tab-btn-active .cvf-tab-count {
+      background-color: #FCEEE3;
+      color: #6B3418;
+    }
+
+    .cvf-applied-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      background-color: rgba(255, 253, 250, 0.92);
+      border: 1px solid rgba(214, 146, 106, 0.26);
+      border-radius: 9999px;
+      padding: 0.22rem 0.45rem 0.22rem 0.7rem;
+      font-size: 12px;
+      font-weight: 500;
+      color: #4A3B33;
+      transition: border-color 140ms ease, background-color 140ms ease;
+    }
+
+    .cvf-applied-chip:hover {
+      border-color: rgba(212, 108, 59, 0.45);
+      background-color: #FFFDFB;
+    }
+
     /* Recruiter Application Message Card (docked cleanly below A4 CV sheet) */
     .cvf-msg-card {
       max-width: 794px;
@@ -1323,6 +1390,15 @@
               >
                 Wklej własną ofertę
               </button>
+              <button
+                id="tabRightApplied"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                class="cvf-tab-btn text-[14px] font-semibold cursor-pointer"
+              >
+                Wysłane<span id="appliedTabBadge" class="cvf-tab-count cvf-mono hidden">0</span>
+              </button>
             </div>
 
             <div class="inline-flex items-center gap-1" role="radiogroup" aria-label="Język wygenerowanego CV" title="Język wygenerowanego CV (Auto wykrywa język oferty)">
@@ -1361,6 +1437,19 @@
                   </button>
                 </div>
 
+                <span id="hideAppliedDivider" class="hidden sm:inline-block w-px h-4 bg-[rgba(214,146,106,0.28)]" aria-hidden="true"></span>
+
+                <button
+                  id="btnHideApplied"
+                  type="button"
+                  aria-pressed="true"
+                  title="Ukryj oferty i firmy oznaczone jako wysłane — zamiast nich dobierzemy nowe z puli"
+                  class="hidden cvf-seniority-pill cvf-seniority-pill-active cursor-pointer"
+                >
+                  <svg class="cvf-seniority-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 6.4 4.8 9 9.8 3.2"/></svg>
+                  <span id="btnHideAppliedLabel">Ukryj wysłane</span>
+                </button>
+
                 <span class="hidden sm:inline-block w-px h-4 bg-[rgba(214,146,106,0.28)]" aria-hidden="true"></span>
 
                 <label class="inline-flex items-center gap-1.5 text-xs cvf-muted">
@@ -1380,13 +1469,22 @@
               <p id="offersEmptyText" class="max-w-[440px] mx-auto text-[14px] cvf-secondary leading-relaxed">
                 Wgraj stare CV albo wpisz swoje skille po lewej — tu od razu pojawią się najlepiej dopasowane oferty.
               </p>
-              <button
-                id="btnResetSeniorityFilter"
-                type="button"
-                class="hidden cvf-btn-secondary rounded-xl px-4 py-2 text-xs font-medium cursor-pointer"
-              >
-                Pokaż wszystkie poziomy
-              </button>
+              <div class="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  id="btnResetSeniorityFilter"
+                  type="button"
+                  class="hidden cvf-btn-secondary rounded-xl px-4 py-2 text-xs font-medium cursor-pointer"
+                >
+                  Pokaż wszystkie poziomy
+                </button>
+                <button
+                  id="btnShowAppliedOffers"
+                  type="button"
+                  class="hidden cvf-btn-secondary rounded-xl px-4 py-2 text-xs font-medium cursor-pointer"
+                >
+                  Pokaż też wysłane
+                </button>
+              </div>
             </div>
 
             <!-- Spacious Ranked Horizontal Offer Rows -->
@@ -1461,6 +1559,87 @@
             </div>
           </div>
 
+          <!-- MODE 3: Wysłane (Private browser-side tracker + local PDF filename importer) -->
+          <div id="rightPanelApplied" class="hidden space-y-5 max-w-[920px] cvf-fade-in">
+            <div class="cvf-surface rounded-2xl p-5 sm:p-6 space-y-4">
+              <div class="flex flex-wrap items-start justify-between gap-3">
+                <div class="space-y-1">
+                  <h2 class="cvf-display text-[17px] font-semibold cvf-ink tracking-[-0.015em]">
+                    Historia wysłanych CV i filtr firm
+                  </h2>
+                  <p class="text-xs cvf-secondary leading-relaxed">
+                    Zapisane tylko lokalnie w tej przeglądarce — nic nie trafia na serwer. Gdy pobierzesz PDF pod ofertę, zapisujemy ją automatycznie.
+                  </p>
+                </div>
+                <button
+                  id="btnClearAllApplied"
+                  type="button"
+                  class="hidden text-xs cvf-muted hover:text-[#1F1815] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Wyczyść wszystko
+                </button>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2.5">
+                <input
+                  id="inputImportAppliedPdfs"
+                  type="file"
+                  accept=".pdf"
+                  multiple
+                  class="hidden"
+                />
+                <button
+                  id="btnImportAppliedPdfs"
+                  type="button"
+                  class="cvf-btn-primary rounded-xl px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10.5V2.5"/><path d="M4.8 5.7 8 2.5l3.2 3.2"/><path d="M2.5 11.5v1.3a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.3"/></svg>
+                  <span>Importuj z plików PDF</span>
+                </button>
+
+                <div class="flex items-center gap-1.5 flex-1 min-w-[210px] max-w-[340px]">
+                  <input
+                    id="inputAddAppliedCompany"
+                    type="text"
+                    placeholder="lub wpisz firmę (np. Allegro)…"
+                    class="cvf-input flex-1 rounded-xl px-3 py-1.5 text-xs"
+                  />
+                  <button
+                    id="btnAddAppliedCompany"
+                    type="button"
+                    class="cvf-btn-secondary rounded-xl px-3 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap"
+                  >
+                    + Ukryj firmę
+                  </button>
+                </div>
+              </div>
+
+              <p class="text-[11.5px] cvf-muted leading-relaxed">
+                Zaznacz pobrane CV (np. cały folder <span class="cvf-mono text-[#5D4E46]">A_CVs</span> z plikami <span class="cvf-mono text-[#5D4E46]">CV_..._firma.pdf</span>) — odczytujemy wyłącznie nazwy plików w przeglądarce i od razu odfiltrowujemy te firmy z listy ofert.
+              </p>
+            </div>
+
+            <div id="appliedEmptyState" class="py-10 text-center space-y-1.5">
+              <p class="text-[13.5px] cvf-secondary">Nie masz jeszcze żadnych zapisanych aplikacji.</p>
+              <p class="text-xs cvf-muted">Pobierz PDF pod ofertę albo zaimportuj nazwy firm z pobranych wcześniej plików PDF powyżej.</p>
+            </div>
+
+            <div id="appliedOffersSection" class="hidden space-y-2.5">
+              <div class="flex items-center justify-between px-1">
+                <h3 id="appliedOffersHeading" class="text-xs font-semibold uppercase tracking-[0.06em] cvf-muted">Wysłane oferty</h3>
+              </div>
+              <div id="appliedOffersList" class="space-y-2"></div>
+            </div>
+
+            <div id="appliedCompaniesSection" class="hidden space-y-2.5">
+              <div class="flex items-center justify-between px-1">
+                <h3 id="appliedCompaniesHeading" class="text-xs font-semibold uppercase tracking-[0.06em] cvf-muted">Wykluczone firmy</h3>
+                <span class="text-[11px] cvf-muted">Kliknij ×, aby przywrócić oferty danej firmy</span>
+              </div>
+              <div id="appliedCompaniesList" class="flex flex-wrap gap-2"></div>
+            </div>
+          </div>
+
         </div>
 
         <!-- OFFER DETAIL STAGE (Full Formatted Description + Direct Portal Redirect + Generate CV) -->
@@ -1486,6 +1665,15 @@
                   EN
                 </button>
               </div>
+
+              <button
+                id="btnOfferDetailMarkApplied"
+                type="button"
+                aria-pressed="false"
+                class="cvf-btn-secondary rounded-xl px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <span id="btnOfferDetailMarkAppliedLabel">Oznacz jako wysłane</span>
+              </button>
 
               <a
                 id="offerDetailApplyLink"
@@ -1616,6 +1804,14 @@
               >
                 <svg class="w-3.5 h-3.5 text-[#D46C3B]" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H6.2l-3.2 2.3v-2.3h-.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/></svg>
                 <span>Wiadomość</span>
+              </button>
+              <button
+                id="btnResultMarkApplied"
+                type="button"
+                aria-pressed="false"
+                class="hidden cvf-btn-secondary rounded-lg px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <span id="btnResultMarkAppliedLabel">Oznacz jako wysłane</span>
               </button>
               <a
                 id="resultOfferApplyLink"
@@ -1889,6 +2085,7 @@
       const ALL_SENIORITIES = ['junior', 'mid', 'senior'];
       const DEFAULT_SENIORITIES = ['junior', 'mid'];
       const DEFAULT_SORT_BY = 'match_newest';
+      const APPLIED_STORAGE_KEY = 'cvforge_applied_v1';
 
       /* ------------------------------------------------------------------
          2. Application State
@@ -1898,11 +2095,15 @@
         leftMode: 'pdf',         // 'pdf' | 'form'
         pdfStage: 'empty',       // 'empty' | 'parsing' | 'loaded'
         rightStage: 'browse',    // 'browse' | 'offer' | 'running' | 'result'
-        rightMode: 'offers',     // 'offers' | 'custom'
+        rightMode: 'offers',     // 'offers' | 'custom' | 'applied'
         returnStageOnError: 'browse',
         langMode: 'auto',        // 'auto' | 'pl' | 'en'
         selectedSeniorities: DEFAULT_SENIORITIES.slice(),
         sortBy: DEFAULT_SORT_BY, // 'match_newest' | 'match' | 'newest' | 'oldest'
+        hideApplied: true,
+        appliedOffers: {},       // { [offerId]: { id, title, company, salary, url, appliedAt } }
+        appliedCompanies: [],    // [{ slug, label, addedAt }]
+        appliedListDirty: false,
         activeExample: null,
         usingCustomExperienceText: false,
         offersRevealed: false,
@@ -2016,15 +2217,21 @@
         rightStateBrowse: document.getElementById('rightStateBrowse'),
         tabRightOffers: document.getElementById('tabRightOffers'),
         tabRightCustom: document.getElementById('tabRightCustom'),
+        tabRightApplied: document.getElementById('tabRightApplied'),
+        appliedTabBadge: document.getElementById('appliedTabBadge'),
         langButtons: Array.from(document.querySelectorAll('[data-lang]')),
 
         rightPanelOffers: document.getElementById('rightPanelOffers'),
         offersFilterBar: document.getElementById('offersFilterBar'),
         seniorityButtons: Array.from(document.querySelectorAll('[data-seniority]')),
+        hideAppliedDivider: document.getElementById('hideAppliedDivider'),
+        btnHideApplied: document.getElementById('btnHideApplied'),
+        btnHideAppliedLabel: document.getElementById('btnHideAppliedLabel'),
         sortSelect: document.getElementById('sortSelect'),
         offersEmptyState: document.getElementById('offersEmptyState'),
         offersEmptyText: document.getElementById('offersEmptyText'),
         btnResetSeniorityFilter: document.getElementById('btnResetSeniorityFilter'),
+        btnShowAppliedOffers: document.getElementById('btnShowAppliedOffers'),
         offersListWrap: document.getElementById('offersListWrap'),
         offersSummaryLine: document.getElementById('offersSummaryLine'),
         offersList: document.getElementById('offersList'),
@@ -2043,8 +2250,24 @@
         btnQuickLoadDemo: document.getElementById('btnQuickLoadDemo'),
         btnGenerateCv: document.getElementById('btnGenerateCv'),
 
+        rightPanelApplied: document.getElementById('rightPanelApplied'),
+        inputImportAppliedPdfs: document.getElementById('inputImportAppliedPdfs'),
+        btnImportAppliedPdfs: document.getElementById('btnImportAppliedPdfs'),
+        inputAddAppliedCompany: document.getElementById('inputAddAppliedCompany'),
+        btnAddAppliedCompany: document.getElementById('btnAddAppliedCompany'),
+        btnClearAllApplied: document.getElementById('btnClearAllApplied'),
+        appliedEmptyState: document.getElementById('appliedEmptyState'),
+        appliedOffersSection: document.getElementById('appliedOffersSection'),
+        appliedOffersHeading: document.getElementById('appliedOffersHeading'),
+        appliedOffersList: document.getElementById('appliedOffersList'),
+        appliedCompaniesSection: document.getElementById('appliedCompaniesSection'),
+        appliedCompaniesHeading: document.getElementById('appliedCompaniesHeading'),
+        appliedCompaniesList: document.getElementById('appliedCompaniesList'),
+
         rightStateOffer: document.getElementById('rightStateOffer'),
         btnOfferDetailBack: document.getElementById('btnOfferDetailBack'),
+        btnOfferDetailMarkApplied: document.getElementById('btnOfferDetailMarkApplied'),
+        btnOfferDetailMarkAppliedLabel: document.getElementById('btnOfferDetailMarkAppliedLabel'),
         offerDetailApplyLink: document.getElementById('offerDetailApplyLink'),
         btnOfferDetailGenerate: document.getElementById('btnOfferDetailGenerate'),
         offerDetailTitle: document.getElementById('offerDetailTitle'),
@@ -2075,6 +2298,8 @@
         btnResetCvEdits: document.getElementById('btnResetCvEdits'),
         btnSaveCvEdits: document.getElementById('btnSaveCvEdits'),
         btnJumpMessage: document.getElementById('btnJumpMessage'),
+        btnResultMarkApplied: document.getElementById('btnResultMarkApplied'),
+        btnResultMarkAppliedLabel: document.getElementById('btnResultMarkAppliedLabel'),
         resultOfferApplyLink: document.getElementById('resultOfferApplyLink'),
         btnDownloadPdf: document.getElementById('btnDownloadPdf'),
         resultSplitGrid: document.getElementById('resultSplitGrid'),
@@ -2290,6 +2515,362 @@
           .replace(/[ąćęłńóśźż]/g, function (ch) { return map[ch] || ch; })
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/^-+|-+$/g, '') || 'kandydat';
+      }
+
+      function slugifyCompany(name) {
+        const map = { 'ą': 'a', 'ć': 'c', 'ę': 'e', 'ł': 'l', 'ń': 'n', 'ó': 'o', 'ś': 's', 'ź': 'z', 'ż': 'z' };
+        return String(name || '')
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[ąćęłńóśźż]/g, function (ch) { return map[ch] || ch; })
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 64);
+      }
+
+      /* ------------------------------------------------------------------
+         4b. Private Browser-Side Applied Offers & Company Exclusions Store
+      ------------------------------------------------------------------ */
+      function loadAppliedStore() {
+        try {
+          const raw = window.localStorage && window.localStorage.getItem(APPLIED_STORAGE_KEY);
+          if (!raw) return;
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            if (parsed.offers && typeof parsed.offers === 'object' && !Array.isArray(parsed.offers)) {
+              const cleanOffers = {};
+              Object.keys(parsed.offers).forEach(function (key) {
+                const entry = parsed.offers[key];
+                const numId = Number(entry && entry.id != null ? entry.id : key);
+                if (!Number.isInteger(numId) || numId <= 0) return;
+                cleanOffers[String(numId)] = {
+                  id: numId,
+                  title: String((entry && entry.title) || 'Oferta pracy').slice(0, 200),
+                  company: String((entry && entry.company) || '').slice(0, 140),
+                  salary: String((entry && entry.salary) || '').slice(0, 100),
+                  url: entry && entry.url ? String(entry.url).slice(0, 500) : null,
+                  appliedAt: (entry && entry.appliedAt) || new Date().toISOString()
+                };
+              });
+              state.appliedOffers = cleanOffers;
+            }
+            if (Array.isArray(parsed.companies)) {
+              const seenSlugs = new Set();
+              const cleanCompanies = [];
+              parsed.companies.forEach(function (item) {
+                const slug = slugifyCompany(typeof item === 'string' ? item : (item && item.slug));
+                if (slug.length < 2 || seenSlugs.has(slug)) return;
+                seenSlugs.add(slug);
+                cleanCompanies.push({
+                  slug: slug,
+                  label: String((item && item.label) || slug).slice(0, 100),
+                  addedAt: (item && item.addedAt) || new Date().toISOString()
+                });
+              });
+              state.appliedCompanies = cleanCompanies;
+            }
+            if (typeof parsed.hideApplied === 'boolean') {
+              state.hideApplied = parsed.hideApplied;
+            }
+          }
+        } catch (_) {
+          // Ignore storage errors (private browsing / disabled localStorage)
+        }
+      }
+
+      function saveAppliedStore() {
+        try {
+          if (!window.localStorage) return;
+          window.localStorage.setItem(APPLIED_STORAGE_KEY, JSON.stringify({
+            offers: state.appliedOffers,
+            companies: state.appliedCompanies,
+            hideApplied: state.hideApplied
+          }));
+        } catch (_) {}
+      }
+
+      function getAppliedOfferIds() {
+        return Object.keys(state.appliedOffers)
+          .map(function (k) { return Number(k); })
+          .filter(function (n) { return Number.isInteger(n) && n > 0; })
+          .slice(0, 500);
+      }
+
+      function getAppliedCompanySlugs() {
+        return state.appliedCompanies
+          .map(function (c) { return c.slug; })
+          .filter(function (s) { return s && s.length >= 2; })
+          .slice(0, 250);
+      }
+
+      function getAppliedTotalCount() {
+        return Object.keys(state.appliedOffers).length + state.appliedCompanies.length;
+      }
+
+      function findMatchingAppliedCompanySlug(companyName) {
+        const compSlug = slugifyCompany(companyName);
+        if (!compSlug) return null;
+        for (let i = 0; i < state.appliedCompanies.length; i += 1) {
+          const excl = state.appliedCompanies[i].slug;
+          if (!excl) continue;
+          if (compSlug === excl) return excl;
+          if (excl.length >= 4 && compSlug.indexOf(excl) === 0) return excl;
+          if (compSlug.length >= 4 && excl.indexOf(compSlug) === 0) return excl;
+        }
+        return null;
+      }
+
+      function isOfferApplied(offer) {
+        if (!offer) return false;
+        if (offer.id != null && Boolean(state.appliedOffers[String(offer.id)])) return true;
+        return Boolean(findMatchingAppliedCompanySlug(offer.company));
+      }
+
+      function extractCompanyFromPdfFilename(filename) {
+        const raw = String(filename || '').trim();
+        if (!raw) return null;
+        let stem = raw.replace(/\.pdf$/i, '').trim();
+        // Strip browser duplicate suffixes: " (1)", " (2)", "-1", "-2"
+        stem = stem.replace(/\s*\(\d+\)$/, '').trim();
+        stem = stem.replace(/-(?:[1-9]|1\d)$/, '').trim();
+        stem = stem.replace(/\.+$/, '').trim();
+        if (!stem) return null;
+
+        const ownNameSlug = state.profile.name ? slugifyCompany(state.profile.name) : '';
+        const ignored = new Set(['a4', 'cv', 'resume', 'curriculum-vitae', 'kandydat']);
+        if (ownNameSlug) ignored.add(ownNameSlug);
+
+        let companyPart = '';
+        const standardMatch = stem.match(/^cv_[^_]+_(.+)$/i);
+        if (standardMatch) {
+          companyPart = standardMatch[1];
+        } else {
+          const shortCvMatch = stem.match(/^cv_(.+)$/i);
+          if (shortCvMatch) {
+            const candidate = slugifyCompany(shortCvMatch[1]);
+            // Skip "CV_patryk-mikolajczak.pdf" (no company suffix)
+            if (!candidate || ignored.has(candidate)) return null;
+            companyPart = shortCvMatch[1];
+          } else {
+            companyPart = stem;
+          }
+        }
+
+        const slug = slugifyCompany(companyPart);
+        if (!slug || slug.length < 2 || ignored.has(slug)) return null;
+        return {
+          slug: slug,
+          label: companyPart.trim().replace(/^[-_]+|[-_]+$/g, '') || slug
+        };
+      }
+
+      function syncOfferMarkAppliedButton(btnEl, labelEl, offer) {
+        if (!btnEl || !labelEl) return;
+        const applied = isOfferApplied(offer);
+        btnEl.setAttribute('aria-pressed', String(applied));
+        btnEl.classList.toggle('cvf-btn-applied-active', applied);
+        labelEl.textContent = applied ? '✓ Wysłano' : 'Oznacz jako wysłane';
+      }
+
+      function renderAppliedIndicators() {
+        const total = getAppliedTotalCount();
+        if (els.appliedTabBadge) {
+          els.appliedTabBadge.textContent = String(total);
+          els.appliedTabBadge.classList.toggle('hidden', total === 0);
+        }
+        if (els.btnHideApplied && els.hideAppliedDivider) {
+          const showToggle = total > 0;
+          els.btnHideApplied.classList.toggle('hidden', !showToggle);
+          els.hideAppliedDivider.classList.toggle('hidden', !showToggle);
+          els.btnHideApplied.setAttribute('aria-pressed', String(state.hideApplied));
+          els.btnHideApplied.classList.toggle('cvf-seniority-pill-active', state.hideApplied);
+          if (els.btnHideAppliedLabel) {
+            els.btnHideAppliedLabel.textContent = 'Ukryj wysłane (' + total + ')';
+          }
+        }
+        if (state.selectedPoolOffer) {
+          syncOfferMarkAppliedButton(
+            els.btnOfferDetailMarkApplied,
+            els.btnOfferDetailMarkAppliedLabel,
+            state.selectedPoolOffer
+          );
+          if (state.activeOfferSource === 'pool') {
+            syncOfferMarkAppliedButton(
+              els.btnResultMarkApplied,
+              els.btnResultMarkAppliedLabel,
+              state.selectedPoolOffer
+            );
+          }
+        }
+      }
+
+      function renderAppliedPanel() {
+        const offerEntries = Object.keys(state.appliedOffers)
+          .map(function (k) { return state.appliedOffers[k]; })
+          .sort(function (a, b) {
+            return String(b.appliedAt || '').localeCompare(String(a.appliedAt || ''));
+          });
+        const companies = state.appliedCompanies.slice().sort(function (a, b) {
+          return String(a.slug || '').localeCompare(String(b.slug || ''));
+        });
+        const total = offerEntries.length + companies.length;
+
+        els.btnClearAllApplied.classList.toggle('hidden', total === 0);
+        els.appliedEmptyState.classList.toggle('hidden', total > 0);
+
+        els.appliedOffersSection.classList.toggle('hidden', offerEntries.length === 0);
+        els.appliedOffersHeading.textContent = 'Wysłane oferty (' + offerEntries.length + ')';
+        els.appliedOffersList.innerHTML = '';
+        offerEntries.forEach(function (entry) {
+          const card = document.createElement('div');
+          card.className = 'cvf-surface rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3';
+
+          const metaParts = [entry.company];
+          const dateStr = formatRelativeDatePl(entry.appliedAt);
+          if (dateStr) metaParts.push('Wysłano: ' + dateStr);
+
+          const hasSalary = isDisclosedSalary(entry.salary);
+          const salaryHtml = hasSalary
+            ? '<span class="cvf-salary-badge cvf-mono whitespace-nowrap tabular-nums">' + escapeHtml(entry.salary) + '</span>'
+            : '';
+
+          const applyHref = entry.id && entry.url
+            ? '/api/offers/' + encodeURIComponent(String(entry.id)) + '/apply'
+            : '';
+          const linkHtml = applyHref
+            ? '<a href="' + escapeHtml(applyHref) + '" target="_blank" rel="noopener noreferrer" class="cvf-btn-secondary rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap">Otwórz ↗</a>'
+            : '';
+
+          card.innerHTML =
+            '<div class="min-w-0 flex-1">' +
+              '<p class="text-[13.5px] font-semibold cvf-ink truncate">' + escapeHtml(entry.title) + '</p>' +
+              '<p class="text-xs cvf-muted mt-0.5">' + escapeHtml(metaParts.filter(Boolean).join(' · ')) + '</p>' +
+            '</div>' +
+            '<div class="flex flex-wrap items-center gap-2 shrink-0">' +
+              salaryHtml +
+              linkHtml +
+              '<button type="button" data-unmark-offer="' + escapeHtml(String(entry.id)) + '" class="text-xs cvf-muted hover:text-[#1F1815] transition-colors px-2 py-1 cursor-pointer">Przywróć</button>' +
+            '</div>';
+
+          const removeBtn = card.querySelector('[data-unmark-offer]');
+          removeBtn.addEventListener('click', function () {
+            delete state.appliedOffers[String(entry.id)];
+            saveAppliedStore();
+            state.appliedListDirty = true;
+            renderAppliedIndicators();
+            renderAppliedPanel();
+            showToast('Przywrócono ofertę do listy.');
+          });
+          els.appliedOffersList.appendChild(card);
+        });
+
+        els.appliedCompaniesSection.classList.toggle('hidden', companies.length === 0);
+        els.appliedCompaniesHeading.textContent = 'Wykluczone firmy (' + companies.length + ')';
+        els.appliedCompaniesList.innerHTML = '';
+        companies.forEach(function (comp) {
+          const chip = document.createElement('span');
+          chip.className = 'cvf-applied-chip';
+
+          const textSpan = document.createElement('span');
+          textSpan.textContent = comp.label || comp.slug;
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.setAttribute('aria-label', 'Usuń filtr firmy ' + (comp.label || comp.slug));
+          delBtn.className = 'w-4 h-4 rounded-full hover:bg-[rgba(107,52,24,0.12)] inline-flex items-center justify-center text-[#8A7B72] hover:text-[#1F1815] cursor-pointer';
+          delBtn.textContent = '×';
+          delBtn.addEventListener('click', function () {
+            state.appliedCompanies = state.appliedCompanies.filter(function (c) {
+              return c.slug !== comp.slug;
+            });
+            saveAppliedStore();
+            state.appliedListDirty = true;
+            renderAppliedIndicators();
+            renderAppliedPanel();
+            showToast('Przywrócono oferty firmy ' + (comp.label || comp.slug) + '.');
+          });
+
+          chip.appendChild(textSpan);
+          chip.appendChild(delBtn);
+          els.appliedCompaniesList.appendChild(chip);
+        });
+      }
+
+      function markOfferApplied(offer, options) {
+        if (!offer || offer.id == null) return false;
+        const opts = options || {};
+        const key = String(offer.id);
+        const already = Boolean(state.appliedOffers[key]);
+        state.appliedOffers[key] = {
+          id: Number(offer.id),
+          title: String(offer.title || 'Oferta pracy').slice(0, 200),
+          company: String(offer.company || '').slice(0, 140),
+          salary: String(offer.salary || '').slice(0, 100),
+          url: offer.url ? String(offer.url).slice(0, 500) : null,
+          appliedAt: new Date().toISOString()
+        };
+        saveAppliedStore();
+        state.appliedListDirty = true;
+        renderAppliedIndicators();
+        renderAppliedPanel();
+        if (!opts.silent && !already) {
+          showToast('Oznaczono jako wysłane — ukryjemy tę ofertę z listy.');
+        }
+        return !already;
+      }
+
+      function toggleOfferApplied(offer) {
+        if (!offer || offer.id == null) return;
+        const key = String(offer.id);
+        if (state.appliedOffers[key]) {
+          delete state.appliedOffers[key];
+          saveAppliedStore();
+          state.appliedListDirty = true;
+          renderAppliedIndicators();
+          renderAppliedPanel();
+          showToast('Usunięto z wysłanych.');
+          return;
+        }
+        const matchedCompSlug = findMatchingAppliedCompanySlug(offer.company);
+        if (matchedCompSlug) {
+          state.appliedCompanies = state.appliedCompanies.filter(function (c) {
+            return c.slug !== matchedCompSlug;
+          });
+          saveAppliedStore();
+          state.appliedListDirty = true;
+          renderAppliedIndicators();
+          renderAppliedPanel();
+          showToast('Usunięto filtr firmy ' + (offer.company || matchedCompSlug) + '.');
+          return;
+        }
+        markOfferApplied(offer, { silent: false });
+      }
+
+      function addAppliedCompanies(entries) {
+        if (!Array.isArray(entries) || !entries.length) return 0;
+        const existing = new Set(state.appliedCompanies.map(function (c) { return c.slug; }));
+        let added = 0;
+        const nowIso = new Date().toISOString();
+        entries.forEach(function (entry) {
+          const slug = slugifyCompany(entry && entry.slug);
+          if (slug.length < 2 || existing.has(slug)) return;
+          existing.add(slug);
+          state.appliedCompanies.push({
+            slug: slug,
+            label: String((entry && entry.label) || slug).slice(0, 100),
+            addedAt: nowIso
+          });
+          added += 1;
+        });
+        if (added > 0) {
+          state.hideApplied = true;
+          saveAppliedStore();
+          state.appliedListDirty = true;
+          renderAppliedIndicators();
+          renderAppliedPanel();
+        }
+        return added;
       }
 
       function displayUrl(url) {
@@ -2545,6 +3126,7 @@
           els.offersFilterBar.classList.add('hidden');
           els.offersEmptyText.textContent = 'Wgraj stare CV albo wpisz swoje skille po lewej — tu od razu pojawią się najlepiej dopasowane oferty.';
           els.btnResetSeniorityFilter.classList.add('hidden');
+          els.btnShowAppliedOffers.classList.add('hidden');
           els.offersEmptyState.classList.remove('hidden');
           els.offersListWrap.classList.add('hidden');
           els.offersLoadMoreWrap.classList.add('hidden');
@@ -2564,14 +3146,19 @@
         const activeSeniorities = state.selectedSeniorities.length >= ALL_SENIORITIES.length
           ? null
           : state.selectedSeniorities.slice();
+        const excludeOfferIds = state.hideApplied ? getAppliedOfferIds() : [];
+        const excludeCompanies = state.hideApplied ? getAppliedCompanySlugs() : [];
         const snapshot = {
           skills: activeSkills.slice(),
           role: state.profile.role || '',
           summary: matchSummary,
           seniorities: activeSeniorities,
-          sort_by: state.sortBy || DEFAULT_SORT_BY
+          sort_by: state.sortBy || DEFAULT_SORT_BY,
+          exclude_offer_ids: excludeOfferIds,
+          exclude_companies: excludeCompanies
         };
         state.offersQuerySnapshot = snapshot;
+        state.appliedListDirty = false;
         state.offersOffset = 0;
         state.offersHasMore = false;
         state.offersLoadingMore = false;
@@ -2591,6 +3178,12 @@
           };
           if (snapshot.seniorities) {
             reqBody.seniorities = snapshot.seniorities;
+          }
+          if (snapshot.exclude_offer_ids && snapshot.exclude_offer_ids.length > 0) {
+            reqBody.exclude_offer_ids = snapshot.exclude_offer_ids;
+          }
+          if (snapshot.exclude_companies && snapshot.exclude_companies.length > 0) {
+            reqBody.exclude_companies = snapshot.exclude_companies;
           }
           const res = await fetch('/api/offers/match', {
             method: 'POST',
@@ -2678,6 +3271,12 @@
           };
           if (snapshot.seniorities) {
             nextReqBody.seniorities = snapshot.seniorities;
+          }
+          if (snapshot.exclude_offer_ids && snapshot.exclude_offer_ids.length > 0) {
+            nextReqBody.exclude_offer_ids = snapshot.exclude_offer_ids;
+          }
+          if (snapshot.exclude_companies && snapshot.exclude_companies.length > 0) {
+            nextReqBody.exclude_companies = snapshot.exclude_companies;
           }
           const res = await fetch('/api/offers/match', {
             method: 'POST',
@@ -3023,9 +3622,13 @@
           ? '<span class="cvf-salary-badge cvf-mono whitespace-nowrap tabular-nums">' + escapeHtml(offer.salary) + '</span>'
           : '<span class="cvf-salary-empty whitespace-nowrap">' + escapeHtml(offer.salary || 'Widełki niepodane') + '</span>';
 
+        const appliedBadgeHtml = isOfferApplied(offer)
+          ? ' <span class="cvf-applied-badge ml-1.5">Wysłano ✓</span>'
+          : '';
+
         row.innerHTML =
           '<div class="min-w-0">' +
-            '<h3 class="text-[14.5px] font-semibold cvf-ink leading-snug">' + escapeHtml(offer.title) + '</h3>' +
+            '<h3 class="text-[14.5px] font-semibold cvf-ink leading-snug">' + escapeHtml(offer.title) + appliedBadgeHtml + '</h3>' +
             '<p class="text-xs cvf-muted mt-0.5">' + escapeHtml(metaParts.filter(Boolean).join(' · ')) + dateChipHtml + '</p>' +
           '</div>' +
           '<div class="flex flex-wrap items-center gap-1.5 min-w-0">' + pillsHtml + '</div>' +
@@ -3110,6 +3713,12 @@
             linkEl.classList.add('hidden');
           }
         });
+
+        syncOfferMarkAppliedButton(
+          els.btnOfferDetailMarkApplied,
+          els.btnOfferDetailMarkAppliedLabel,
+          offer
+        );
       }
 
       function openOfferDetail(item) {
@@ -3156,6 +3765,12 @@
             els.resultOfferApplyLink.href = '#';
             els.resultOfferApplyLink.classList.add('hidden');
           }
+          els.btnResultMarkApplied.classList.remove('hidden');
+          syncOfferMarkAppliedButton(
+            els.btnResultMarkApplied,
+            els.btnResultMarkAppliedLabel,
+            offer
+          );
           return;
         }
 
@@ -3175,6 +3790,7 @@
         els.resultOfferSkills.classList.add('hidden');
         els.resultOfferApplyLink.href = '#';
         els.resultOfferApplyLink.classList.add('hidden');
+        els.btnResultMarkApplied.classList.add('hidden');
         renderFormattedDescription(els.resultOfferDescription, body, 'Brak treści oferty.');
       }
 
@@ -3214,6 +3830,7 @@
           els.offersFilterBar.classList.add('hidden');
           els.offersEmptyText.textContent = 'Wgraj stare CV albo wpisz swoje skille po lewej — tu od razu pojawią się najlepiej dopasowane oferty.';
           els.btnResetSeniorityFilter.classList.add('hidden');
+          els.btnShowAppliedOffers.classList.add('hidden');
           els.offersEmptyState.classList.remove('hidden');
           els.offersListWrap.classList.add('hidden');
           els.offersFooterStatus.classList.add('hidden');
@@ -3223,12 +3840,18 @@
         els.offersFilterBar.classList.remove('hidden');
         if (state.matchedOffers.length === 0) {
           state.offersRevealed = false;
-          const isFiltered = state.selectedSeniorities.length < ALL_SENIORITIES.length;
+          const isSeniorityFiltered = state.selectedSeniorities.length < ALL_SENIORITIES.length;
+          const isAppliedFiltered = state.hideApplied && getAppliedTotalCount() > 0;
           els.offersSummaryLine.textContent = '0 dopasowanych ofert';
-          els.offersEmptyText.textContent = isFiltered
-            ? 'Brak dopasowanych ofert dla wybranych poziomów — rozszerz filtr powyżej albo pokaż wszystkie poziomy.'
-            : 'Brak pasujących ofert dla wybranych umiejętności.';
-          els.btnResetSeniorityFilter.classList.toggle('hidden', !isFiltered);
+          if (isAppliedFiltered && !isSeniorityFiltered) {
+            els.offersEmptyText.textContent = 'Wszystkie dopasowane oferty w tej puli zostały już oznaczone jako wysłane.';
+          } else if (isSeniorityFiltered) {
+            els.offersEmptyText.textContent = 'Brak nowych dopasowanych ofert dla wybranych filtrów — rozszerz poziom albo pokaż wysłane.';
+          } else {
+            els.offersEmptyText.textContent = 'Brak pasujących ofert dla wybranych umiejętności.';
+          }
+          els.btnResetSeniorityFilter.classList.toggle('hidden', !isSeniorityFiltered);
+          els.btnShowAppliedOffers.classList.toggle('hidden', !isAppliedFiltered);
           els.offersEmptyState.classList.remove('hidden');
           els.offersListWrap.classList.add('hidden');
           els.offersFooterStatus.classList.add('hidden');
@@ -3275,14 +3898,33 @@
       function renderRightMode(options) {
         const opts = options || {};
         const isOffers = state.rightMode === 'offers';
-        els.tabRightOffers.setAttribute('aria-selected', String(isOffers));
-        els.tabRightCustom.setAttribute('aria-selected', String(!isOffers));
-        els.tabRightOffers.classList.toggle('cvf-tab-btn-active', isOffers);
-        els.tabRightCustom.classList.toggle('cvf-tab-btn-active', !isOffers);
-        els.rightPanelOffers.classList.toggle('hidden', !isOffers);
-        els.rightPanelCustom.classList.toggle('hidden', isOffers);
+        const isCustom = state.rightMode === 'custom';
+        const isApplied = state.rightMode === 'applied';
 
-        if (!opts.skipAutoMatch && isOffers && state.appStage === 'workspace' && getActiveSkills().length > 0 && state.matchedOffers.length === 0) {
+        els.tabRightOffers.setAttribute('aria-selected', String(isOffers));
+        els.tabRightCustom.setAttribute('aria-selected', String(isCustom));
+        els.tabRightApplied.setAttribute('aria-selected', String(isApplied));
+
+        els.tabRightOffers.classList.toggle('cvf-tab-btn-active', isOffers);
+        els.tabRightCustom.classList.toggle('cvf-tab-btn-active', isCustom);
+        els.tabRightApplied.classList.toggle('cvf-tab-btn-active', isApplied);
+
+        els.rightPanelOffers.classList.toggle('hidden', !isOffers);
+        els.rightPanelCustom.classList.toggle('hidden', !isCustom);
+        els.rightPanelApplied.classList.toggle('hidden', !isApplied);
+
+        if (isApplied) {
+          renderAppliedPanel();
+          return;
+        }
+
+        if (
+          !opts.skipAutoMatch &&
+          isOffers &&
+          state.appStage === 'workspace' &&
+          getActiveSkills().length > 0 &&
+          (state.matchedOffers.length === 0 || state.appliedListDirty)
+        ) {
           fetchMatchedOffers(false);
         }
       }
@@ -4820,6 +5462,105 @@
         renderRightMode();
       });
 
+      els.tabRightApplied.addEventListener('click', function () {
+        state.rightMode = 'applied';
+        renderRightMode();
+      });
+
+      els.btnHideApplied.addEventListener('click', function () {
+        state.hideApplied = !state.hideApplied;
+        saveAppliedStore();
+        renderAppliedIndicators();
+        if (state.appStage === 'workspace' && getActiveSkills().length > 0) {
+          fetchMatchedOffers(false);
+        }
+      });
+
+      els.btnShowAppliedOffers.addEventListener('click', function () {
+        state.hideApplied = false;
+        saveAppliedStore();
+        renderAppliedIndicators();
+        if (state.appStage === 'workspace' && getActiveSkills().length > 0) {
+          fetchMatchedOffers(false);
+        }
+      });
+
+      els.btnImportAppliedPdfs.addEventListener('click', function () {
+        els.inputImportAppliedPdfs.click();
+      });
+
+      els.inputImportAppliedPdfs.addEventListener('change', function (e) {
+        const files = e.target.files ? Array.from(e.target.files) : [];
+        els.inputImportAppliedPdfs.value = '';
+        if (!files.length) return;
+        const parsed = [];
+        let skipped = 0;
+        files.forEach(function (file) {
+          const item = extractCompanyFromPdfFilename(file && file.name);
+          if (item) parsed.push(item);
+          else skipped += 1;
+        });
+        const added = addAppliedCompanies(parsed);
+        if (added > 0) {
+          showToast(
+            'Dodano ' + added + ' ' + (added === 1 ? 'firmę' : (added < 5 ? 'firmy' : 'firm')) +
+            ' z ' + files.length + ' plików PDF — ukryte na liście ofert.'
+          );
+        } else if (parsed.length > 0) {
+          showToast('Wszystkie firmy z wybranych plików PDF są już na liście.');
+        } else {
+          showToast('Nie rozpoznano nazw firm w wybranych plikach (' + skipped + ' pominięto).');
+        }
+      });
+
+      function handleManualCompanyAdd() {
+        const raw = (els.inputAddAppliedCompany.value || '').trim();
+        if (!raw) return;
+        const slug = slugifyCompany(raw);
+        if (slug.length < 2) {
+          showToast('Wpisz co najmniej 2 znaki nazwy firmy.');
+          return;
+        }
+        const added = addAppliedCompanies([{ slug: slug, label: raw }]);
+        els.inputAddAppliedCompany.value = '';
+        if (added > 0) {
+          showToast('Ukryto oferty firmy ' + raw + '.');
+        } else {
+          showToast('Firma ' + raw + ' jest już na liście.');
+        }
+      }
+
+      els.btnAddAppliedCompany.addEventListener('click', handleManualCompanyAdd);
+      els.inputAddAppliedCompany.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          handleManualCompanyAdd();
+        }
+      });
+
+      els.btnClearAllApplied.addEventListener('click', function () {
+        if (getAppliedTotalCount() === 0) return;
+        state.appliedOffers = {};
+        state.appliedCompanies = [];
+        saveAppliedStore();
+        state.appliedListDirty = true;
+        renderAppliedIndicators();
+        renderAppliedPanel();
+        showToast('Wyczyszczono historię wysłanych ofert i wykluczonych firm.');
+      });
+
+      els.btnOfferDetailMarkApplied.addEventListener('click', function () {
+        if (state.selectedPoolOffer) {
+          toggleOfferApplied(state.selectedPoolOffer);
+        }
+      });
+
+      els.btnResultMarkApplied.addEventListener('click', function () {
+        if (state.activeOfferSource === 'pool' && state.selectedPoolOffer) {
+          toggleOfferApplied(state.selectedPoolOffer);
+        }
+      });
+
       els.langButtons.forEach(function (btn) {
         btn.addEventListener('click', function () {
           state.langMode = btn.getAttribute('data-lang') || 'auto';
@@ -5213,7 +5954,12 @@
               a.click();
               a.remove();
               setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
-              showToast('Pobrano ' + pdfFileName);
+              let markedNote = '';
+              if (state.activeOfferSource === 'pool' && state.selectedPoolOffer) {
+                markOfferApplied(state.selectedPoolOffer, { silent: true });
+                markedNote = ' · zapisano w Wysłanych';
+              }
+              showToast('Pobrano ' + pdfFileName + markedNote);
               return;
             }
             if (res.status === 429) {
@@ -5232,6 +5978,9 @@
             els.btnDownloadPdf.classList.remove('opacity-60');
           }
         }
+        if (state.activeOfferSource === 'pool' && state.selectedPoolOffer) {
+          markOfferApplied(state.selectedPoolOffer, { silent: true });
+        }
         showToast('Przygotowano ' + pdfFileName + ' — otwieranie okna wydruku…');
         setTimeout(function () {
           try {
@@ -5245,6 +5994,9 @@
       /* ------------------------------------------------------------------
          9. Initial Render & Silent Backend Pre-Warm
       ------------------------------------------------------------------ */
+      loadAppliedStore();
+      renderAppliedIndicators();
+      renderAppliedPanel();
       renderLeftMode();
       renderRightStage();
       renderRightMode();

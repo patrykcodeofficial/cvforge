@@ -25,6 +25,7 @@ from app.services.skills import (
     extract_skills_from_text,
     is_noise_keyword,
     skill_key,
+    slugify,
     strip_diacritics,
 )
 
@@ -57,9 +58,40 @@ def _normalize_requested_seniorities(seniorities: list[str] | None) -> frozenset
     return valid
 
 
+def _normalize_excluded_ids(raw_ids: list[int] | None) -> tuple[int, ...]:
+    if not raw_ids:
+        return ()
+    return tuple(sorted({int(oid) for oid in raw_ids if isinstance(oid, int) and oid > 0}))[:500]
+
+
+def _normalize_excluded_companies(raw_companies: list[str] | None) -> tuple[str, ...]:
+    if not raw_companies:
+        return ()
+    slugs: set[str] = set()
+    for raw in raw_companies:
+        s = slugify(str(raw or ""), fallback="")
+        if len(s) >= 2:
+            slugs.add(s)
+    return tuple(sorted(slugs))[:250]
+
+
+def _is_company_excluded(company_name: str, excluded_prefixes: tuple[str, ...]) -> bool:
+    if not excluded_prefixes or not company_name:
+        return False
+    comp_slug = slugify(company_name, fallback="")
+    if not comp_slug:
+        return False
+    for prefix in excluded_prefixes:
+        if comp_slug == prefix or (len(prefix) >= 3 and comp_slug.startswith(prefix)):
+            return True
+    return False
+
+
 def _make_match_cache_key(bind_id: int, request: OfferMatchRequest) -> tuple[Any, ...]:
     norm_skills = tuple(sorted({skill_key(s) for s in request.skills if s.strip()}))
     norm_seniorities = tuple(sorted(_normalize_requested_seniorities(request.seniorities) or ()))
+    norm_excl_ids = _normalize_excluded_ids(request.exclude_offer_ids)
+    norm_excl_companies = _normalize_excluded_companies(request.exclude_companies)
     return (
         bind_id,
         request.role.strip().lower(),
@@ -67,6 +99,8 @@ def _make_match_cache_key(bind_id: int, request: OfferMatchRequest) -> tuple[Any
         request.summary.strip().lower()[:600],
         norm_seniorities,
         request.sort_by,
+        norm_excl_ids,
+        norm_excl_companies,
     )
 
 
@@ -473,6 +507,7 @@ def build_pg_lexical_candidate_stmt(
     limit: int = PG_CANDIDATE_POOL_PER_CHANNEL,
     seniority_values: tuple[str, ...] | None = None,
     sort_by: str = "match_newest",
+    exclude_offer_ids: tuple[int, ...] | None = None,
 ) -> Any:
     """Build Stage-1 Channel A (JSONB GIN `?|` ordered by relevance and/or chronological recency)."""
     terms_arr = cast(skill_terms, postgresql.ARRAY(Text))
@@ -491,6 +526,8 @@ def build_pg_lexical_candidate_stmt(
         stmt = select(*_LIGHTWEIGHT_OFFER_COLUMNS, dist_expr.label("distance")).where(gin_filter)
         if seniority_values:
             stmt = stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_values))
+        if exclude_offer_ids:
+            stmt = stmt.where(JobOfferModel.id.notin_(exclude_offer_ids))
         if sort_by == "newest":
             return stmt.order_by(
                 JobOfferModel.posted_at.desc().nulls_last(),
@@ -517,6 +554,8 @@ def build_pg_lexical_candidate_stmt(
     stmt = select(*_LIGHTWEIGHT_OFFER_COLUMNS, literal(None, type_=Float).label("distance")).where(gin_filter)
     if seniority_values:
         stmt = stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_values))
+    if exclude_offer_ids:
+        stmt = stmt.where(JobOfferModel.id.notin_(exclude_offer_ids))
     if sort_by == "newest":
         return stmt.order_by(
             JobOfferModel.posted_at.desc().nulls_last(),
@@ -542,6 +581,7 @@ def build_pg_vector_candidate_stmt(
     query_vec: list[float],
     limit: int = PG_CANDIDATE_POOL_PER_CHANNEL,
     seniority_values: tuple[str, ...] | None = None,
+    exclude_offer_ids: tuple[int, ...] | None = None,
 ) -> Any:
     """Build Stage-1 Channel B (pgvector HNSW `<=>` vector candidate query without description)."""
     dist_expr = JobOfferModel.embedding.cosine_distance(query_vec)
@@ -550,6 +590,8 @@ def build_pg_vector_candidate_stmt(
     )
     if seniority_values:
         stmt = stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_values))
+    if exclude_offer_ids:
+        stmt = stmt.where(JobOfferModel.id.notin_(exclude_offer_ids))
     return stmt.order_by(dist_expr).limit(limit)
 
 
@@ -557,11 +599,14 @@ def build_pg_fallback_candidate_stmt(
     limit: int = PG_CANDIDATE_POOL_PER_CHANNEL,
     seniority_values: tuple[str, ...] | None = None,
     sort_by: str = "match_newest",
+    exclude_offer_ids: tuple[int, ...] | None = None,
 ) -> Any:
     """Build Stage-1 fallback query when neither skills nor query text are provided."""
     stmt = select(*_LIGHTWEIGHT_OFFER_COLUMNS, literal(None, type_=Float).label("distance"))
     if seniority_values:
         stmt = stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_values))
+    if exclude_offer_ids:
+        stmt = stmt.where(JobOfferModel.id.notin_(exclude_offer_ids))
     if sort_by == "oldest":
         return stmt.order_by(
             JobOfferModel.posted_at.asc().nulls_first(),
@@ -667,6 +712,14 @@ async def match_job_offers(
     candidate_seniority = _infer_candidate_seniority(request.role, request.summary)
     selected_seniorities = _normalize_requested_seniorities(request.seniorities)
     seniority_db_values = _seniority_db_values_for(selected_seniorities)
+    excluded_ids = _normalize_excluded_ids(request.exclude_offer_ids)
+    excluded_id_set = set(excluded_ids)
+    excluded_companies = _normalize_excluded_companies(request.exclude_companies)
+    pg_pool_limit = (
+        max(PG_CANDIDATE_POOL_PER_CHANNEL, 350)
+        if excluded_companies
+        else PG_CANDIDATE_POOL_PER_CHANNEL
+    )
 
     rows_with_semantic: list[tuple[JobOfferModel | _OfferCandidate, float]] = []
     has_nonzero_query = bool(query_vec) and any(v != 0.0 for v in query_vec)
@@ -676,6 +729,8 @@ async def match_job_offers(
         count_stmt = select(func.count()).select_from(JobOfferModel)
         if seniority_db_values:
             count_stmt = count_stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_db_values))
+        if excluded_ids:
+            count_stmt = count_stmt.where(JobOfferModel.id.notin_(excluded_ids))
         total_offers = int((await session.scalar(count_stmt)) or 0)
         if total_offers == 0 or effective_limit <= 0:
             return OfferMatchResponse(
@@ -716,9 +771,10 @@ async def match_job_offers(
             stmt_lex = build_pg_lexical_candidate_stmt(
                 skill_terms=direct_terms,
                 query_vec=query_vec if has_nonzero_query else None,
-                limit=PG_CANDIDATE_POOL_PER_CHANNEL,
+                limit=pg_pool_limit,
                 seniority_values=seniority_db_values,
                 sort_by=request.sort_by,
+                exclude_offer_ids=excluded_ids or None,
             )
             _merge_rows(list((await session.execute(stmt_lex)).all()))
 
@@ -727,25 +783,28 @@ async def match_job_offers(
                 stmt_lex_exp = build_pg_lexical_candidate_stmt(
                     skill_terms=expanded_terms,
                     query_vec=query_vec if has_nonzero_query else None,
-                    limit=PG_CANDIDATE_POOL_PER_CHANNEL,
+                    limit=pg_pool_limit,
                     seniority_values=seniority_db_values,
                     sort_by=request.sort_by,
+                    exclude_offer_ids=excluded_ids or None,
                 )
                 _merge_rows(list((await session.execute(stmt_lex_exp)).all()))
 
         if has_nonzero_query:
             stmt_vec = build_pg_vector_candidate_stmt(
                 query_vec=query_vec,
-                limit=PG_CANDIDATE_POOL_PER_CHANNEL,
+                limit=pg_pool_limit,
                 seniority_values=seniority_db_values,
+                exclude_offer_ids=excluded_ids or None,
             )
             _merge_rows(list((await session.execute(stmt_vec)).all()))
 
         if not direct_terms and not has_nonzero_query:
             stmt_fb = build_pg_fallback_candidate_stmt(
-                limit=PG_CANDIDATE_POOL_PER_CHANNEL,
+                limit=pg_pool_limit,
                 seniority_values=seniority_db_values,
                 sort_by=request.sort_by,
+                exclude_offer_ids=excluded_ids or None,
             )
             _merge_rows(list((await session.execute(stmt_fb)).all()))
 
@@ -757,6 +816,14 @@ async def match_job_offers(
                 offer_row
                 for offer_row in offers
                 if _infer_offer_seniority(offer_row.title, offer_row.seniority) in selected_seniorities
+            ]
+        if excluded_id_set:
+            offers = [offer_row for offer_row in offers if offer_row.id not in excluded_id_set]
+        if excluded_companies:
+            offers = [
+                offer_row
+                for offer_row in offers
+                if not _is_company_excluded(offer_row.company, excluded_companies)
             ]
         total_offers = len(offers)
         if total_offers == 0 or effective_limit <= 0:
@@ -773,12 +840,25 @@ async def match_job_offers(
             sim = cosine_similarity(query_vec, emb) if (query_vec and emb) else 0.0
             rows_with_semantic.append((offer_row, sim))
 
-    if selected_seniorities and dialect_name == "postgresql":
-        rows_with_semantic = [
-            (offer_row, sim)
-            for offer_row, sim in rows_with_semantic
-            if _infer_offer_seniority(offer_row.title, offer_row.seniority) in selected_seniorities
-        ]
+    if dialect_name == "postgresql":
+        if selected_seniorities:
+            rows_with_semantic = [
+                (offer_row, sim)
+                for offer_row, sim in rows_with_semantic
+                if _infer_offer_seniority(offer_row.title, offer_row.seniority) in selected_seniorities
+            ]
+        if excluded_id_set:
+            rows_with_semantic = [
+                (offer_row, sim)
+                for offer_row, sim in rows_with_semantic
+                if offer_row.id not in excluded_id_set
+            ]
+        if excluded_companies:
+            rows_with_semantic = [
+                (offer_row, sim)
+                for offer_row, sim in rows_with_semantic
+                if not _is_company_excluded(offer_row.company, excluded_companies)
+            ]
 
     if not rows_with_semantic:
         return OfferMatchResponse(

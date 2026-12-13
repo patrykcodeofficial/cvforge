@@ -305,3 +305,34 @@ async def test_sse_stream_cv_generation_emits_all_4_nodes_and_complete(client: A
     assert "runId" in final
     assert "Docker" not in str(final["html"])
     assert "LangGraph" not in str(final["html"])
+
+
+async def test_offer_match_api_supports_exclude_offer_ids_and_companies(client: AsyncClient) -> None:
+    demo = (await client.get("/api/profile/demo")).json()
+    first_resp = await client.post(
+        "/api/offers/match",
+        json={"skills": demo["skills"], "role": demo["role"], "limit": 5},
+    )
+    assert first_resp.status_code == 200
+    first_matches = first_resp.json()["matches"]
+    assert len(first_matches) >= 3
+
+    excl_id = first_matches[0]["offer"]["id"]
+    excl_company = first_matches[1]["offer"]["company"]
+
+    filtered_resp = await client.post(
+        "/api/offers/match",
+        json={
+            "skills": demo["skills"],
+            "role": demo["role"],
+            "limit": 5,
+            "exclude_offer_ids": [excl_id],
+            "exclude_companies": [excl_company],
+        },
+    )
+    assert filtered_resp.status_code == 200
+    filtered_matches = filtered_resp.json()["matches"]
+    returned_ids = {m["offer"]["id"] for m in filtered_matches}
+    returned_companies = {m["offer"]["company"] for m in filtered_matches}
+    assert excl_id not in returned_ids
+    assert excl_company not in returned_companies

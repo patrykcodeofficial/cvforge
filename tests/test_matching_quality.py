@@ -647,3 +647,133 @@ async def test_offer_sorting_modes_match_newest_newest_oldest_and_source_id_fall
             ]
     finally:
         await manager.dispose()
+
+
+@pytest.mark.asyncio
+async def test_exclude_offer_ids_and_company_slug_prefixes_refill_results(tmp_path) -> None:
+    """Excluding applied offer IDs and company slug prefixes removes them before top-N slicing."""
+    from sqlalchemy.dialects import postgresql
+
+    from app.services.matching import build_pg_lexical_candidate_stmt
+
+    db_file = tmp_path / "exclude_applied.db"
+    manager = DatabaseManager(f"sqlite+aiosqlite:///{db_file.as_posix()}")
+    embedder = LocalHashEmbeddingProvider()
+    await manager.init_schema()
+
+    try:
+        async with manager.session_factory() as session:
+            emb = embedder.embed_sync("Python React TypeScript FastAPI")
+            offers = [
+                JobOfferModel(
+                    slug="offer-algoteque",
+                    title="Full Stack Python Developer",
+                    company="ALGOTEQUE SERVICES sp. z o.o.",
+                    city="Warszawa",
+                    work_mode="Zdalnie",
+                    salary="16 000 – 20 000 PLN",
+                    seniority="mid",
+                    language="pl",
+                    keywords=["Python", "React", "FastAPI"],
+                    description="Python React FastAPI",
+                    url="https://example.pl/praca/101",
+                    embedding=emb,
+                ),
+                JobOfferModel(
+                    slug="offer-it-squad",
+                    title="React TypeScript Developer",
+                    company="IT Squad Spółka z o.o.",
+                    city="Kraków",
+                    work_mode="Zdalnie",
+                    salary="15 000 – 19 000 PLN",
+                    seniority="mid",
+                    language="pl",
+                    keywords=["React", "TypeScript"],
+                    description="React TypeScript",
+                    url="https://example.pl/praca/102",
+                    embedding=emb,
+                ),
+                JobOfferModel(
+                    slug="offer-specific-id",
+                    title="Python AI Engineer",
+                    company="KeepOtherJobs Inc.",
+                    city="Warszawa",
+                    work_mode="Zdalnie",
+                    salary="17 000 – 22 000 PLN",
+                    seniority="mid",
+                    language="en",
+                    keywords=["Python", "FastAPI"],
+                    description="Python FastAPI AI",
+                    url="https://example.pl/praca/103",
+                    embedding=emb,
+                ),
+                JobOfferModel(
+                    slug="offer-fresh-survives",
+                    title="Fullstack Engineer",
+                    company="BrandNew Studio",
+                    city="Gdańsk",
+                    work_mode="Zdalnie",
+                    salary="14 000 – 18 000 PLN",
+                    seniority="mid",
+                    language="en",
+                    keywords=["Python", "React", "TypeScript"],
+                    description="Fullstack Python React TypeScript",
+                    url="https://example.pl/praca/104",
+                    embedding=emb,
+                ),
+            ]
+            session.add_all(offers)
+            await session.commit()
+            for o in offers:
+                await session.refresh(o)
+
+            # Baseline returns all 4 offers
+            baseline = await match_job_offers(
+                session=session,
+                request=OfferMatchRequest(
+                    role="Fullstack Developer",
+                    skills=["Python", "React", "TypeScript", "FastAPI"],
+                    limit=10,
+                ),
+                embedder=embedder,
+            )
+            assert len(baseline.matches) == 4
+
+            # Exclude 1 by offer ID + 2 by truncated / diacritic-normalized company slug prefixes
+            filtered = await match_job_offers(
+                session=session,
+                request=OfferMatchRequest(
+                    role="Fullstack Developer",
+                    skills=["Python", "React", "TypeScript", "FastAPI"],
+                    exclude_offer_ids=[offers[2].id],
+                    exclude_companies=["algoteque-servic", "it-squad-spolka"],
+                    limit=10,
+                ),
+                embedder=embedder,
+            )
+            assert [m.offer.slug for m in filtered.matches] == ["offer-fresh-survives"]
+            assert filtered.total_offers == 1
+
+            # Subsequent call without exclusions must NOT bleed cached filtered response
+            unfiltered_again = await match_job_offers(
+                session=session,
+                request=OfferMatchRequest(
+                    role="Fullstack Developer",
+                    skills=["Python", "React", "TypeScript", "FastAPI"],
+                    limit=10,
+                ),
+                embedder=embedder,
+            )
+            assert len(unfiltered_again.matches) == 4
+
+            # Verify PostgreSQL candidate statement compiles NOT IN clause for exclude_offer_ids
+            pg_stmt = build_pg_lexical_candidate_stmt(
+                skill_terms=["Python"],
+                query_vec=None,
+                limit=50,
+                exclude_offer_ids=[10, 20],
+            )
+            compiled_sql = str(pg_stmt.compile(dialect=postgresql.dialect()))
+            assert "NOT IN" in compiled_sql.upper()
+    finally:
+        await manager.dispose()
