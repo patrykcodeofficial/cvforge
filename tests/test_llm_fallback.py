@@ -169,6 +169,18 @@ async def test_gemini_raises_rate_limit_instead_of_silent_local_fallback(
     assert called == ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"]
 
 
+def test_gemini_response_schema_requires_highlights_projects_and_message() -> None:
+    from app.services.llm import _GeminiCvDraft
+
+    schema = _GeminiCvDraft.model_json_schema()
+    required_top = set(schema.get("required") or [])
+    assert {"language", "headline", "summary", "skills", "experience", "projects", "application_message"} <= required_top
+
+    defs = schema.get("$defs") or {}
+    assert {"id", "highlights"} <= set(defs["_GeminiExperienceItem"].get("required") or [])
+    assert {"id", "highlights"} <= set(defs["_GeminiProjectItem"].get("required") or [])
+
+
 @pytest.mark.asyncio
 async def test_openai_compat_provider_fallback_and_strict_errors(
     monkeypatch: pytest.MonkeyPatch,

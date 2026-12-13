@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 import httpx
+from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
 from app.schemas.cv import (
@@ -307,13 +308,13 @@ def build_cv_prompt(
         "1. SKILLS: Use ONLY skills verbatim from `candidate_profile.skills`, each at most ONCE, grouped into 2-3 natural technical categories "
         "(PL: 'Backend', 'Frontend', 'AI i narzędzia', 'Technologie główne'; EN: 'Backend', 'Frontend', 'AI & Tools', 'Core Technologies'), most relevant first. "
         "FORBIDDEN category labels: 'Dopasowane do oferty', 'Dopasowane', 'Pasujące', 'Matched', 'Core / Matched', 'Tailored'. Never put unowned tech in category names.\n"
-        "2. EXPERIENCE: Include EVERY `id` from `candidate_profile.experience` with 1..`max_highlights` non-empty highlights (0 if max_highlights==0). Keep `location` null if profile location is null.\n"
-        "3. PROJECTS: Only `id`s from `candidate_profile.projects`, unique, 1..`max_highlights` highlights.\n"
+        "2. EXPERIENCE: Include EVERY `id` from `candidate_profile.experience` with ALL verified highlights (`max_highlights` non-empty bullets; never drop bullets or return `[]` unless `max_highlights == 0`). Keep `location` null if profile location is null.\n"
+        "3. PROJECTS: Only `id`s from `candidate_profile.projects`, unique. When the profile has 1-2 projects, include ALL of them (for 3+, include the top 2-3 most relevant); include ALL `max_highlights` non-empty bullets per project (only trim bullets if a retry says the draft exceeded 1 page).\n"
         "4. EDUCATION & LANGUAGES: Keep null unless translating; if non-null, output the exact same entry count and keep `field` null if profile field is null.\n"
         "5. ZERO HALLUCINATIONS: NEVER mention any tech in `forbidden_missing_skills` or absent from `candidate_profile` (do not infer SQL, Docker, AWS, PostgreSQL, etc. unless present). "
         "NEVER invent or compute numbers/durations (reuse ONLY numbers verbatim in `candidate_profile`).\n"
         "6. NO CLICHÉS: No 'passionate', 'results-driven', 'successfully', 'team player', 'synergy', 'pasjonat', 'skutecznie', 'komunikatywny'.\n"
-        "7. 1-PAGE FIT: Keep `summary` <= 80 words; set `consent` to null unless required.\n"
+        "7. 1-PAGE FIT: Produce a rich, complete 1-page CV filling ~65-90% of A4 — NEVER return a bare CV missing projects or experience bullets. Keep `summary` <= 80 words; set `consent` to null unless required.\n"
         "8. APPLICATION MESSAGE: Write `application_message` as a natural, friendly, concrete 3-4 sentence intro message to the recruiter (max 85 words, 1st-person, ready to paste in a job form/email, highlighting relevant verified work from `candidate_profile`). Obey rules 5 and 6 strictly.\n"
         f"{schema_block}"
         f"{feedback_block}\n"
@@ -788,6 +789,53 @@ class OpenAICompatibleLlmProvider:
         )
 
 
+class _GeminiExperienceItem(BaseModel):
+    """Strict Gemini response-schema model forcing `highlights` to be required."""
+
+    id: str = Field(..., min_length=1, description="Exact experience `id` from candidate_profile.experience.")
+    highlights: list[str] = Field(
+        ...,
+        description="Non-empty list of rewritten 1st-person bullet points (include all max_highlights bullets).",
+    )
+    location: str | None = Field(default=None, description="Location string or null.")
+
+
+class _GeminiProjectItem(BaseModel):
+    """Strict Gemini response-schema model forcing `highlights` to be required."""
+
+    id: str = Field(..., min_length=1, description="Exact project `id` from candidate_profile.projects.")
+    highlights: list[str] = Field(
+        ...,
+        description="Non-empty list of rewritten 1st-person project bullet points (include all max_highlights bullets).",
+    )
+    description: str | None = Field(default=None, description="Concise 1-line project description in target language.")
+
+
+class _GeminiCvDraft(BaseModel):
+    """Strict Gemini response-schema model forcing skills, experience, projects & message to be required."""
+
+    language: CvLanguage
+    headline: str = Field(..., min_length=1, description="Concise role headline with top matched profile skills.")
+    summary: str = Field(..., min_length=1, description="2-3 sentence 1st-person professional summary (<= 80 words).")
+    skills: list[SkillGroup] = Field(..., description="2-3 natural technical skill categories using verbatim profile skills.")
+    experience: list[_GeminiExperienceItem] = Field(
+        ...,
+        description="Every experience entry from candidate_profile.experience with all its rewritten highlights.",
+    )
+    projects: list[_GeminiProjectItem] = Field(
+        ...,
+        description="Relevant projects from candidate_profile.projects (all of them when profile has 1-2) with highlights.",
+    )
+    education: list[EducationTranslation] | None = None
+    languages: list[LanguageTranslation] | None = None
+    consent: str | None = None
+    application_message: str = Field(
+        ...,
+        min_length=1,
+        description="Natural 3-4 sentence 1st-person intro message to the recruiter (<= 85 words).",
+    )
+
+
 class GeminiLlmProvider:
     """Google Gemini structured-output CV drafter with ordered multi-model fallback chain & strict rate-limit errors."""
 
@@ -796,7 +844,9 @@ class GeminiLlmProvider:
         api_key: str,
         model: str = "gemini-4-hydrogen",
         fallback_models: Sequence[str] = ("gemini-3.8-flash", "gemini-3.6-flash"),
-        timeout_seconds: float = 14.0,
+        timeout_seconds: float = 45.0,
+        reasoning_effort: str = "high",
+        max_output_tokens: int = 8192,
     ) -> None:
         self._api_key = api_key
         chain: list[str] = []
@@ -806,6 +856,8 @@ class GeminiLlmProvider:
                 chain.append(clean)
         self._models: list[str] = chain or [model]
         self._timeout_seconds: float = max(2.0, float(timeout_seconds))
+        self._reasoning_effort: str = (reasoning_effort or "high").strip().lower()
+        self._max_output_tokens: int = max(1024, int(max_output_tokens))
         self._last_provider: str = f"gemini:{self._models[0]}"
         self._cooldown_until: dict[str, float] = {}
 
@@ -816,6 +868,23 @@ class GeminiLlmProvider:
     @property
     def provider_name(self) -> str:
         return self._last_provider
+
+    def _build_thinking_config(self, types_mod: Any) -> Any | None:
+        if self._reasoning_effort == "none":
+            return None
+        level_enum = getattr(types_mod, "ThinkingLevel", None)
+        thinking_cls = getattr(types_mod, "ThinkingConfig", None)
+        if level_enum is None or thinking_cls is None:
+            return None
+        level_map = {
+            "low": getattr(level_enum, "LOW", None),
+            "medium": getattr(level_enum, "MEDIUM", None),
+            "high": getattr(level_enum, "HIGH", None),
+        }
+        chosen = level_map.get(self._reasoning_effort)
+        if chosen is None:
+            return None
+        return thinking_cls(thinking_level=chosen)
 
     async def _call_single_model(self, model_name: str, prompt: str) -> TailoredCvDraft | None:
         from google import genai
@@ -829,21 +898,52 @@ class GeminiLlmProvider:
                 retry_options=types.HttpRetryOptions(attempts=1),
             ),
         )
+
+        def _make_config(include_thinking: bool) -> Any:
+            kwargs: dict[str, Any] = {
+                "temperature": 0.25,
+                "max_output_tokens": self._max_output_tokens,
+                "response_mime_type": "application/json",
+                "response_schema": _GeminiCvDraft,
+            }
+            if include_thinking:
+                tc = self._build_thinking_config(types)
+                if tc is not None:
+                    kwargs["thinking_config"] = tc
+            return types.GenerateContentConfig(**kwargs)
+
         try:
-            response = await asyncio.wait_for(
-                client.aio.models.generate_content(
-                    model=model_name,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        temperature=0.25,
-                        response_mime_type="application/json",
-                        response_schema=TailoredCvDraft,
+            try:
+                response = await asyncio.wait_for(
+                    client.aio.models.generate_content(
+                        model=model_name,
+                        contents=prompt,
+                        config=_make_config(include_thinking=True),
                     ),
-                ),
-                timeout=self._timeout_seconds,
-            )
+                    timeout=self._timeout_seconds,
+                )
+            except Exception as first_exc:
+                err_lower = str(first_exc).lower()
+                if "thinking" in err_lower and self._reasoning_effort != "none":
+                    logger.info(
+                        "Gemini model %s rejected thinking_config; retrying without thinking_config.",
+                        model_name,
+                    )
+                    response = await asyncio.wait_for(
+                        client.aio.models.generate_content(
+                            model=model_name,
+                            contents=prompt,
+                            config=_make_config(include_thinking=False),
+                        ),
+                        timeout=self._timeout_seconds,
+                    )
+                else:
+                    raise
+
             if response.parsed is not None:
-                return TailoredCvDraft.model_validate(response.parsed)
+                parsed_obj = response.parsed
+                raw_dict = parsed_obj.model_dump() if hasattr(parsed_obj, "model_dump") else parsed_obj
+                return TailoredCvDraft.model_validate(raw_dict)
             if response.text:
                 return TailoredCvDraft.model_validate_json(_extract_json_object(response.text))
             return None
@@ -983,6 +1083,8 @@ def get_llm_provider(settings: Settings | None = None) -> LlmProvider:
             model=chain[0],
             fallback_models=chain[1:],
             timeout_seconds=cfg.gemini_timeout_seconds,
+            reasoning_effort=cfg.llm_reasoning_effort,
+            max_output_tokens=cfg.llm_max_tokens,
         )
 
     return LocalTemplateLlmProvider()

@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-4-hydrogen"
     gemini_fallback_models: str = "gemini-3.8-flash,gemini-3.6-flash"
     gemini_embedding_model: str = "text-embedding-004"
-    gemini_timeout_seconds: float = 14.0
+    gemini_timeout_seconds: float = 45.0
 
     # NVIDIA NIM (https://integrate.api.nvidia.com/v1)
     nvidia_api_key: str | None = None

@@ -392,3 +392,23 @@ def test_application_message_validated_strictly_and_materialized() -> None:
     assert any("application_message:" in e and "kubernetes" in e for e in errors)
     assert any("application_message:" in e and '"4"' in e for e in errors)
     assert any("application_message:" in e and "pasjonat" in e for e in errors)
+
+
+def test_validator_rejects_omitted_projects_and_materializer_preserves_highlights_and_projects() -> None:
+    profile = get_demo_profile()
+    sparse_draft = _valid_draft().model_copy(
+        update={
+            "experience": [TailoredExperienceItem(id="qasttor", highlights=[])],
+            "projects": [],
+        }
+    )
+    errors = validate_tailored_cv(profile, sparse_draft)
+    assert any('experience "qasttor": 0 highlights' in e for e in errors)
+    assert any('projects: "jobnow" is missing' in e for e in errors)
+
+    # Even on final-attempt materialization, never wipe out verified experience bullets or projects
+    mat = apply_tailored_cv(profile, sparse_draft, clamp_highlights=True)
+    assert len(mat.experience[0].highlights) == 3
+    assert len(mat.projects) == 1
+    assert mat.projects[0].id == "jobnow"
+    assert len(mat.projects[0].highlights) == 3

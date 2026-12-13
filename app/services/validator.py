@@ -240,10 +240,11 @@ def _check_items(
             )
 
     if require_all:
+        entry_label = "project" if section == "projects" else "experience"
         for orig_id in by_id:
             if orig_id not in seen:
                 problems.append(
-                    f'{section}: "{orig_id}" is missing; include every experience entry from the profile'
+                    f'{section}: "{orig_id}" is missing; include every {entry_label} entry from the profile'
                 )
 
 
@@ -297,7 +298,13 @@ def validate_tailored_cv(
 
     # 2. Experience & Project IDs, completeness, and highlight count bounds
     _check_items("experience", profile.experience, draft.experience, problems, require_all=True)
-    _check_items("projects", profile.projects, draft.projects, problems, require_all=False)
+    require_all_projects = 1 <= len(profile.projects) <= 2
+    _check_items("projects", profile.projects, draft.projects, problems, require_all=require_all_projects)
+    if profile.projects and not draft.projects and not require_all_projects:
+        problems.append(
+            f"projects: draft omitted all projects, but profile has {len(profile.projects)}; "
+            "include at least 1 relevant project with highlights"
+        )
 
     # 3. Translation integrity (never fabricate missing location, field, or extra education/languages)
     exp_by_id = {e.id: e for e in profile.experience}
@@ -595,6 +602,17 @@ def apply_tailored_cv(
             for h in chosen.highlights
             if h.strip()
         ][:15]
+        # Safety net: never wipe out a job's verified highlights with an empty list
+        if not clean_hl:
+            clean_hl = [
+                h[:400]
+                for h in (
+                    orig.highlights_en
+                    if (draft.language == "en" and orig.highlights_en)
+                    else orig.highlights
+                )
+                if h.strip()
+            ][:15]
         materialized_exp.append(
             orig.model_copy(
                 update={
@@ -624,18 +642,55 @@ def apply_tailored_cv(
                 if draft.language == "en" and orig_p.description_en
                 else orig_p.description
             )
+        proj_hl = [
+            (h.strip()[:400] if clamp_highlights else h.strip())
+            for h in p_item.highlights
+            if h.strip()
+        ][:15]
+        if not proj_hl:
+            proj_hl = [
+                h[:400]
+                for h in (
+                    orig_p.highlights_en
+                    if (draft.language == "en" and orig_p.highlights_en)
+                    else orig_p.highlights
+                )
+                if h.strip()
+            ][:15]
         materialized_projects.append(
             orig_p.model_copy(
                 update={
                     "description": (desc or "").strip().rstrip(".")[:300],
-                    "highlights": [
-                        (h.strip()[:400] if clamp_highlights else h.strip())
-                        for h in p_item.highlights
-                        if h.strip()
-                    ][:15],
+                    "highlights": proj_hl,
                 }
             )
         )
+
+    # Final safety net: if the draft omitted all projects despite profile having them, preserve canonical projects
+    if clamp_highlights and not materialized_projects and profile.projects:
+        for orig_p in profile.projects[:2]:
+            fallback_desc = (
+                orig_p.description_en
+                if draft.language == "en" and orig_p.description_en
+                else orig_p.description
+            )
+            fallback_proj_hl = [
+                h[:400]
+                for h in (
+                    orig_p.highlights_en
+                    if (draft.language == "en" and orig_p.highlights_en)
+                    else orig_p.highlights
+                )
+                if h.strip()
+            ][:15]
+            materialized_projects.append(
+                orig_p.model_copy(
+                    update={
+                        "description": (fallback_desc or "").strip().rstrip(".")[:300],
+                        "highlights": fallback_proj_hl,
+                    }
+                )
+            )
 
     # Materialize education
     materialized_edu: list[EducationEntry] = []
