@@ -777,3 +777,106 @@ async def test_exclude_offer_ids_and_company_slug_prefixes_refill_results(tmp_pa
             assert "NOT IN" in compiled_sql.upper()
     finally:
         await manager.dispose()
+
+
+@pytest.mark.asyncio
+async def test_remote_only_filters_hybrid_and_onsite_before_ranking(tmp_path) -> None:
+    """remote_only=True keeps Zdalnie/Remote offers and filters Hybryda/Stacjonarnie before top-N."""
+    from sqlalchemy.dialects import postgresql
+
+    from app.services.matching import build_pg_lexical_candidate_stmt
+
+    db_file = tmp_path / "remote_only.db"
+    manager = DatabaseManager(f"sqlite+aiosqlite:///{db_file.as_posix()}")
+    embedder = LocalHashEmbeddingProvider()
+    await manager.init_schema()
+
+    try:
+        async with manager.session_factory() as session:
+            emb = embedder.embed_sync("Python React TypeScript")
+            offers = [
+                JobOfferModel(
+                    slug="offer-remote-pl",
+                    title="Fullstack Developer",
+                    company="RemotePL",
+                    city="Warszawa",
+                    work_mode="Zdalnie",
+                    salary="16 000 – 20 000 PLN",
+                    seniority="mid",
+                    language="pl",
+                    keywords=["Python", "React"],
+                    description="Remote fullstack",
+                    url="https://example.pl/praca/201",
+                    embedding=emb,
+                ),
+                JobOfferModel(
+                    slug="offer-remote-en",
+                    title="Python Engineer",
+                    company="RemoteEN",
+                    city="Kraków",
+                    work_mode="Remote",
+                    salary="15 000 – 19 000 PLN",
+                    seniority="mid",
+                    language="en",
+                    keywords=["Python", "React"],
+                    description="Remote python",
+                    url="https://example.pl/praca/202",
+                    embedding=emb,
+                ),
+                JobOfferModel(
+                    slug="offer-hybrid",
+                    title="Fullstack Developer",
+                    company="HybridCo",
+                    city="Warszawa",
+                    work_mode="Hybryda",
+                    salary="17 000 – 21 000 PLN",
+                    seniority="mid",
+                    language="pl",
+                    keywords=["Python", "React"],
+                    description="Hybrid fullstack",
+                    url="https://example.pl/praca/203",
+                    embedding=emb,
+                ),
+                JobOfferModel(
+                    slug="offer-onsite",
+                    title="Fullstack Developer",
+                    company="OfficeCo",
+                    city="Gdańsk",
+                    work_mode="Stacjonarnie",
+                    salary="15 000 – 18 000 PLN",
+                    seniority="mid",
+                    language="pl",
+                    keywords=["Python", "React"],
+                    description="Onsite fullstack",
+                    url="https://example.pl/praca/204",
+                    embedding=emb,
+                ),
+            ]
+            session.add_all(offers)
+            await session.commit()
+
+            all_res = await match_job_offers(
+                session=session,
+                request=OfferMatchRequest(role="Fullstack", skills=["Python", "React"], remote_only=False, limit=10),
+                embedder=embedder,
+            )
+            assert len(all_res.matches) == 4
+
+            remote_res = await match_job_offers(
+                session=session,
+                request=OfferMatchRequest(role="Fullstack", skills=["Python", "React"], remote_only=True, limit=10),
+                embedder=embedder,
+            )
+            assert {m.offer.slug for m in remote_res.matches} == {"offer-remote-pl", "offer-remote-en"}
+            assert remote_res.total_offers == 2
+
+            pg_stmt = build_pg_lexical_candidate_stmt(
+                skill_terms=["Python"],
+                query_vec=None,
+                limit=50,
+                remote_only=True,
+            )
+            compiled_sql = str(pg_stmt.compile(dialect=postgresql.dialect()))
+            assert "work_mode" in compiled_sql.lower()
+    finally:
+        await manager.dispose()

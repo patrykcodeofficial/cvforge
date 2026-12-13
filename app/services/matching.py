@@ -87,6 +87,20 @@ def _is_company_excluded(company_name: str, excluded_prefixes: tuple[str, ...]) 
     return False
 
 
+_REMOTE_WORK_MODE_VALUES: tuple[str, ...] = (
+    "zdalnie",
+    "remote",
+    "praca zdalna",
+    "100% remote",
+    "fully remote",
+)
+
+
+def _is_remote_work_mode(work_mode: str | None) -> bool:
+    norm = " ".join((work_mode or "").strip().lower().split())
+    return norm in _REMOTE_WORK_MODE_VALUES
+
+
 def _make_match_cache_key(bind_id: int, request: OfferMatchRequest) -> tuple[Any, ...]:
     norm_skills = tuple(sorted({skill_key(s) for s in request.skills if s.strip()}))
     norm_seniorities = tuple(sorted(_normalize_requested_seniorities(request.seniorities) or ()))
@@ -98,6 +112,7 @@ def _make_match_cache_key(bind_id: int, request: OfferMatchRequest) -> tuple[Any
         norm_skills,
         request.summary.strip().lower()[:600],
         norm_seniorities,
+        bool(request.remote_only),
         request.sort_by,
         norm_excl_ids,
         norm_excl_companies,
@@ -508,6 +523,7 @@ def build_pg_lexical_candidate_stmt(
     seniority_values: tuple[str, ...] | None = None,
     sort_by: str = "match_newest",
     exclude_offer_ids: tuple[int, ...] | None = None,
+    remote_only: bool = False,
 ) -> Any:
     """Build Stage-1 Channel A (JSONB GIN `?|` ordered by relevance and/or chronological recency)."""
     terms_arr = cast(skill_terms, postgresql.ARRAY(Text))
@@ -526,6 +542,8 @@ def build_pg_lexical_candidate_stmt(
         stmt = select(*_LIGHTWEIGHT_OFFER_COLUMNS, dist_expr.label("distance")).where(gin_filter)
         if seniority_values:
             stmt = stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_values))
+        if remote_only:
+            stmt = stmt.where(func.lower(JobOfferModel.work_mode).in_(_REMOTE_WORK_MODE_VALUES))
         if exclude_offer_ids:
             stmt = stmt.where(JobOfferModel.id.notin_(exclude_offer_ids))
         if sort_by == "newest":
@@ -554,6 +572,8 @@ def build_pg_lexical_candidate_stmt(
     stmt = select(*_LIGHTWEIGHT_OFFER_COLUMNS, literal(None, type_=Float).label("distance")).where(gin_filter)
     if seniority_values:
         stmt = stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_values))
+    if remote_only:
+        stmt = stmt.where(func.lower(JobOfferModel.work_mode).in_(_REMOTE_WORK_MODE_VALUES))
     if exclude_offer_ids:
         stmt = stmt.where(JobOfferModel.id.notin_(exclude_offer_ids))
     if sort_by == "newest":
@@ -582,6 +602,7 @@ def build_pg_vector_candidate_stmt(
     limit: int = PG_CANDIDATE_POOL_PER_CHANNEL,
     seniority_values: tuple[str, ...] | None = None,
     exclude_offer_ids: tuple[int, ...] | None = None,
+    remote_only: bool = False,
 ) -> Any:
     """Build Stage-1 Channel B (pgvector HNSW `<=>` vector candidate query without description)."""
     dist_expr = JobOfferModel.embedding.cosine_distance(query_vec)
@@ -590,6 +611,8 @@ def build_pg_vector_candidate_stmt(
     )
     if seniority_values:
         stmt = stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_values))
+    if remote_only:
+        stmt = stmt.where(func.lower(JobOfferModel.work_mode).in_(_REMOTE_WORK_MODE_VALUES))
     if exclude_offer_ids:
         stmt = stmt.where(JobOfferModel.id.notin_(exclude_offer_ids))
     return stmt.order_by(dist_expr).limit(limit)
@@ -600,11 +623,14 @@ def build_pg_fallback_candidate_stmt(
     seniority_values: tuple[str, ...] | None = None,
     sort_by: str = "match_newest",
     exclude_offer_ids: tuple[int, ...] | None = None,
+    remote_only: bool = False,
 ) -> Any:
     """Build Stage-1 fallback query when neither skills nor query text are provided."""
     stmt = select(*_LIGHTWEIGHT_OFFER_COLUMNS, literal(None, type_=Float).label("distance"))
     if seniority_values:
         stmt = stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_values))
+    if remote_only:
+        stmt = stmt.where(func.lower(JobOfferModel.work_mode).in_(_REMOTE_WORK_MODE_VALUES))
     if exclude_offer_ids:
         stmt = stmt.where(JobOfferModel.id.notin_(exclude_offer_ids))
     if sort_by == "oldest":
@@ -712,6 +738,7 @@ async def match_job_offers(
     candidate_seniority = _infer_candidate_seniority(request.role, request.summary)
     selected_seniorities = _normalize_requested_seniorities(request.seniorities)
     seniority_db_values = _seniority_db_values_for(selected_seniorities)
+    remote_only = bool(request.remote_only)
     excluded_ids = _normalize_excluded_ids(request.exclude_offer_ids)
     excluded_id_set = set(excluded_ids)
     excluded_companies = _normalize_excluded_companies(request.exclude_companies)
@@ -729,6 +756,8 @@ async def match_job_offers(
         count_stmt = select(func.count()).select_from(JobOfferModel)
         if seniority_db_values:
             count_stmt = count_stmt.where(func.lower(JobOfferModel.seniority).in_(seniority_db_values))
+        if remote_only:
+            count_stmt = count_stmt.where(func.lower(JobOfferModel.work_mode).in_(_REMOTE_WORK_MODE_VALUES))
         if excluded_ids:
             count_stmt = count_stmt.where(JobOfferModel.id.notin_(excluded_ids))
         total_offers = int((await session.scalar(count_stmt)) or 0)
@@ -775,6 +804,7 @@ async def match_job_offers(
                 seniority_values=seniority_db_values,
                 sort_by=request.sort_by,
                 exclude_offer_ids=excluded_ids or None,
+                remote_only=remote_only,
             )
             _merge_rows(list((await session.execute(stmt_lex)).all()))
 
@@ -787,6 +817,7 @@ async def match_job_offers(
                     seniority_values=seniority_db_values,
                     sort_by=request.sort_by,
                     exclude_offer_ids=excluded_ids or None,
+                    remote_only=remote_only,
                 )
                 _merge_rows(list((await session.execute(stmt_lex_exp)).all()))
 
@@ -796,6 +827,7 @@ async def match_job_offers(
                 limit=pg_pool_limit,
                 seniority_values=seniority_db_values,
                 exclude_offer_ids=excluded_ids or None,
+                remote_only=remote_only,
             )
             _merge_rows(list((await session.execute(stmt_vec)).all()))
 
@@ -805,6 +837,7 @@ async def match_job_offers(
                 seniority_values=seniority_db_values,
                 sort_by=request.sort_by,
                 exclude_offer_ids=excluded_ids or None,
+                remote_only=remote_only,
             )
             _merge_rows(list((await session.execute(stmt_fb)).all()))
 
@@ -817,6 +850,8 @@ async def match_job_offers(
                 for offer_row in offers
                 if _infer_offer_seniority(offer_row.title, offer_row.seniority) in selected_seniorities
             ]
+        if remote_only:
+            offers = [offer_row for offer_row in offers if _is_remote_work_mode(offer_row.work_mode)]
         if excluded_id_set:
             offers = [offer_row for offer_row in offers if offer_row.id not in excluded_id_set]
         if excluded_companies:
@@ -846,6 +881,12 @@ async def match_job_offers(
                 (offer_row, sim)
                 for offer_row, sim in rows_with_semantic
                 if _infer_offer_seniority(offer_row.title, offer_row.seniority) in selected_seniorities
+            ]
+        if remote_only:
+            rows_with_semantic = [
+                (offer_row, sim)
+                for offer_row, sim in rows_with_semantic
+                if _is_remote_work_mode(offer_row.work_mode)
             ]
         if excluded_id_set:
             rows_with_semantic = [

@@ -336,3 +336,15 @@ async def test_offer_match_api_supports_exclude_offer_ids_and_companies(client: 
     returned_companies = {m["offer"]["company"] for m in filtered_matches}
     assert excl_id not in returned_ids
     assert excl_company not in returned_companies
+
+
+async def test_offer_match_api_supports_remote_only(client: AsyncClient) -> None:
+    demo = (await client.get("/api/profile/demo")).json()
+    resp = await client.post(
+        "/api/offers/match",
+        json={"skills": demo["skills"], "role": demo["role"], "remote_only": True, "limit": 20},
+    )
+    assert resp.status_code == 200
+    matches = resp.json()["matches"]
+    assert len(matches) >= 1
+    assert all(m["offer"]["work_mode"].lower() in {"zdalnie", "remote"} for m in matches)
