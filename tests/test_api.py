@@ -74,7 +74,7 @@ async def test_demo_profile_endpoint(client: AsyncClient) -> None:
     data = resp.json()
     assert data["name"] == "Patryk Mikołajczak"
     assert data["email"] == "patrykcodegh@gmail.com"
-    assert data["phone"] == "512 476 919"
+    assert data["phone"] is None
     assert data["location"] == "Biała Podlaska"
     assert data["location_en"] == "Biała Podlaska, Poland"
     assert "React" in data["skills"]

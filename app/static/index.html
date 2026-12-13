@@ -4213,12 +4213,6 @@
             onChange: function (val) { basics.email = val; }
           }));
         }
-        if (basics.phone) {
-          contactNodes.push(makeEditableNode('span', basics.phone, {
-            placeholder: 'Telefon',
-            onChange: function (val) { basics.phone = val || null; }
-          }));
-        }
         (basics.links || []).forEach(function (lnk) {
           if (lnk && lnk.url) {
             contactNodes.push(makeEditableNode('span', displayUrl(lnk.url), {

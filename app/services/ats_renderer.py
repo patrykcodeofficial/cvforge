@@ -151,8 +151,6 @@ def render_cv_html(cv: CvContent) -> str:
         contact_items.append(escape_html(basics.location))
     if basics.email:
         contact_items.append(_link(f"mailto:{basics.email}", basics.email))
-    if basics.phone:
-        contact_items.append(escape_html(basics.phone))
     for lnk in basics.links:
         url = lnk.url if hasattr(lnk, "url") else lnk.get("url", "")
         if url:
@@ -256,7 +254,6 @@ def _estimate_pt_height(cv: CvContent) -> float:
         for p in (
             cv.basics.location,
             cv.basics.email,
-            cv.basics.phone,
             *(display_url(lnk.url if hasattr(lnk, "url") else lnk.get("url", "")) for lnk in cv.basics.links),
         )
         if p

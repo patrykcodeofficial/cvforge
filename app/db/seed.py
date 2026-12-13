@@ -510,7 +510,7 @@ def _default_demo_profile() -> CandidateProfile:
         file_name="Patryk_Mikolajczak_CV.pdf",
         name="Patryk Mikołajczak",
         email="patrykcodegh@gmail.com",
-        phone="512 476 919",
+        phone=None,
         location="Biała Podlaska",
         location_en="Biała Podlaska, Poland",
         role="Fullstack Developer (React, TypeScript, Python, AI)",
