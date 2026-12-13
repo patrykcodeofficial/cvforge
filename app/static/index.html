@@ -5271,6 +5271,9 @@
           renderRightStage();
           updateCvEditToolbar();
           startCvTypewriterReveal();
+          if (state.lastRunId) {
+            downloadCurrentCvPdf({ auto: true });
+          }
         } catch (err) {
           stopGenWaitAnimation();
           if (err && err.name === 'AbortError') return;
@@ -5974,30 +5977,35 @@
         });
       });
 
-      els.btnDownloadPdf.addEventListener('click', async function () {
-        finishCvTypewriterImmediately();
+      async function downloadCurrentCvPdf(options) {
+        const isAuto = Boolean(options && options.auto);
+        if (!isAuto) {
+          finishCvTypewriterImmediately();
+        }
         if (state.pdfDownloading || state.cvSaving) return;
-        if (state.cvDirty && state.lastRunId) {
+        if (!isAuto && state.cvDirty && state.lastRunId) {
           const saved = await saveEditedCvIfNeeded(false);
           if (!saved) return;
         }
+        const targetRunId = state.lastRunId;
+        const targetPoolOffer = state.activeOfferSource === 'pool' ? state.selectedPoolOffer : null;
         const activeCv = state.editedCv || state.lastCvResult;
         const cvName = (activeCv && activeCv.basics && activeCv.basics.name) ||
           state.profile.name || 'cv';
         const slug = slugifyHandle(cvName);
-        const rawCompany = state.activeOfferSource === 'pool' && state.selectedPoolOffer && state.selectedPoolOffer.company
-          ? String(state.selectedPoolOffer.company).trim()
+        const rawCompany = targetPoolOffer && targetPoolOffer.company
+          ? String(targetPoolOffer.company).trim()
           : '';
         const companySlug = rawCompany && rawCompany.toLowerCase() !== 'unknown company'
           ? slugifyHandle(rawCompany).slice(0, 48).replace(/-+$/, '')
           : '';
         let pdfFileName = companySlug ? ('CV_' + slug + '_' + companySlug + '.pdf') : ('CV_' + slug + '.pdf');
-        if (state.lastRunId) {
+        if (targetRunId) {
           state.pdfDownloading = true;
           els.btnDownloadPdf.disabled = true;
           els.btnDownloadPdf.classList.add('opacity-60');
           try {
-            const res = await fetch('/api/cv/' + encodeURIComponent(state.lastRunId) + '/pdf');
+            const res = await fetch('/api/cv/' + encodeURIComponent(targetRunId) + '/pdf');
             if (res.ok && (res.headers.get('content-type') || '').indexOf('application/pdf') !== -1) {
               const cd = res.headers.get('content-disposition') || '';
               const fnMatch = cd.match(/filename="?([^";\r\n]+)"?/i);
@@ -6014,11 +6022,14 @@
               a.remove();
               setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
               let markedNote = '';
-              if (state.activeOfferSource === 'pool' && state.selectedPoolOffer) {
-                markOfferApplied(state.selectedPoolOffer, { silent: true });
+              if (targetPoolOffer) {
+                markOfferApplied(targetPoolOffer, { silent: true });
                 markedNote = ' · zapisano w Wysłanych';
               }
               showToast('Pobrano ' + pdfFileName + markedNote);
+              return;
+            }
+            if (isAuto) {
               return;
             }
             if (res.status === 429) {
@@ -6030,6 +6041,7 @@
               return;
             }
           } catch (_) {
+            if (isAuto) return;
             // Fall through to browser A4 print fallback on network error
           } finally {
             state.pdfDownloading = false;
@@ -6037,8 +6049,9 @@
             els.btnDownloadPdf.classList.remove('opacity-60');
           }
         }
-        if (state.activeOfferSource === 'pool' && state.selectedPoolOffer) {
-          markOfferApplied(state.selectedPoolOffer, { silent: true });
+        if (isAuto) return;
+        if (targetPoolOffer) {
+          markOfferApplied(targetPoolOffer, { silent: true });
         }
         showToast('Przygotowano ' + pdfFileName + ' — otwieranie okna wydruku…');
         setTimeout(function () {
@@ -6048,6 +6061,10 @@
             showToast('Podgląd PDF gotowy.');
           }
         }, 250);
+      }
+
+      els.btnDownloadPdf.addEventListener('click', function () {
+        downloadCurrentCvPdf({ auto: false });
       });
 
       /* ------------------------------------------------------------------
